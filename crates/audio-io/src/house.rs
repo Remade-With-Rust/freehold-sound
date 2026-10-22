@@ -4,19 +4,18 @@
 //! * MP3 (MPEG-1/2/2.5 Layer III): `rusty_mp3`;
 //! * AAC in ADTS, MP4/M4A and Matroska: `rusty_aac` (MP4 demuxed by `rff-format-mp4`);
 //! * Opus in Ogg and Matroska/WebM: `rusty-opus` (symphonia 0.5 has no Opus decoder);
-//! * Vorbis in Ogg and Matroska: demuxed by `rff-format-ogg` / `rff-format-mkv` and decoded by
-//!   `lewton`, a third-party crate (there is no Remade With Rust Vorbis decoder; this is the same
-//!   decoder `rff-codec-vorbis` wraps, called for `f32` so nothing is quantized to 16 bits);
 //! * IMA ADPCM in WAV: `rusty_esp_audio-core`.
 //!
-//! [`route`] decides which files come here. Everything else stays on symphonia (`symph`): ALAC,
-//! CAF, MP1/MP2, MS ADPCM, A-law/µ-law and other compressed WAV and AIFF-C, FLAC in Ogg, AAC in
-//! CAF, MP3 in MP4, and any covered format whose first frame isn't where these readers expect it.
+//! [`route`] decides which files come here. Everything else stays on symphonia (`symph`): Vorbis
+//! (Ogg and Matroska; symphonia's decoder is faster than the alternatives, see
+//! Remade-With-Rust/remade_ffmpeg_rs#49), ALAC, CAF, MP1/MP2, MS ADPCM, A-law/µ-law and other
+//! compressed WAV and AIFF-C, FLAC in Ogg, AAC in CAF, MP3 in MP4, and any covered format whose
+//! first frame isn't where these readers expect it.
 //!
 //! The results follow symphonia's (`symph`) conventions, so a file decodes to the same samples
 //! either way: planar `f32` at full scale, non-finite samples as 0, MP3 trimmed by its LAME tag and
-//! Xing frame count, Vorbis by its granule positions, the same `AudioInfo` fields and the same
-//! limits. Decoders are third-party-free Rust, but a panic inside one still becomes an error.
+//! Xing frame count, the same `AudioInfo` fields and the same limits. Decoders are
+//! third-party-free Rust, but a panic inside one still becomes an error.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,10 +37,8 @@ pub(crate) enum Route {
     Adts(usize),
     /// AAC in MP4 / M4A.
     Mp4,
-    /// FLAC, MP3, AAC, Vorbis or Opus in Matroska / WebM.
+    /// FLAC, MP3, AAC or Opus in Matroska / WebM (Vorbis goes to symphonia).
     Matroska,
-    /// Vorbis in Ogg.
-    OggVorbis,
     /// Opus in Ogg.
     OggOpus,
     /// IMA ADPCM in WAV.
@@ -153,7 +150,6 @@ fn format_of(codec: CodecId, detected: FileFormat) -> FileFormat {
         CodecId::Flac => FileFormat::Flac,
         CodecId::Mp3 => FileFormat::Mp3,
         CodecId::Aac => FileFormat::Aac,
-        CodecId::Vorbis => FileFormat::Ogg,
         _ => FileFormat::Other,
     }
 }
@@ -234,7 +230,8 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
             let Some((demux, stream)) = demux_first_audio(b, "matroska")? else { return Ok(None) };
             let sample_format = match stream.codec_id {
                 CodecId::Flac => int_format(flac_bits(&stream.extradata).unwrap_or(0)),
-                CodecId::Mp3 | CodecId::Aac | CodecId::Vorbis | CodecId::Opus => SampleFormat::Compressed,
+                CodecId::Mp3 | CodecId::Aac | CodecId::Opus => SampleFormat::Compressed,
+                // Vorbis, and anything else: symphonia, as before.
                 _ => return Ok(None),
             };
             let rate = if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate };
@@ -242,21 +239,18 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
             let info = info(format_of(stream.codec_id, detected), sample_format, rate, stream.channels, 0)?;
             Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
         }
-        Route::OggVorbis | Route::OggOpus => {
+        Route::OggOpus => {
             let Some((demux, stream)) = demux_first_audio(b, "ogg")? else { return Ok(None) };
-            let opus = stream.codec_id == CodecId::Opus;
-            if opus != (route == Route::OggOpus) || !matches!(stream.codec_id, CodecId::Opus | CodecId::Vorbis) {
+            if stream.codec_id != CodecId::Opus {
                 return Ok(None);
             }
-            let bounds = ogg_bounds(b, if opus { 2 } else { 3 });
-            let rate = if opus { 48_000 } else { stream.sample_rate };
-            // Opus: the last granule position counts the pre-skip. Vorbis: symphonia's length needs
-            // the first page's decoded length, which `run` measures; `probe` then counts by decoding.
-            let frames = match (opus, bounds.as_ref().and_then(|x| x.last)) {
-                (true, Some(last)) => last.saturating_sub(u64::from(opus_head(&stream.extradata).map_or(0, |h| h.pre_skip))),
-                _ => 0,
+            let bounds = ogg_bounds(b, 2);
+            // The last granule position counts the pre-skip.
+            let frames = match bounds.as_ref().and_then(|x| x.last) {
+                Some(last) => last.saturating_sub(u64::from(opus_head(&stream.extradata).map_or(0, |h| h.pre_skip))),
+                None => 0,
             };
-            let info = info(format_of(stream.codec_id, detected), SampleFormat::Compressed, rate, stream.channels, frames)?;
+            let info = info(format_of(stream.codec_id, detected), SampleFormat::Compressed, 48_000, stream.channels, frames)?;
             Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds } }
         }
         Route::ImaWav => {
@@ -413,15 +407,6 @@ impl Sink {
             }
         }
         Ok(())
-    }
-
-    /// Drop `n` frames already kept from the front.
-    fn drop_front(&mut self, n: u64) {
-        let n = n.min(self.frames);
-        self.frames -= n;
-        for ch in &mut self.planar {
-            ch.drain(..(n as usize).min(ch.len()));
-        }
     }
 
     /// Count a packet that failed to decode; `symph` gives up after 1000 of them with nothing
@@ -943,9 +928,6 @@ fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&
         (CodecId::Opus, None) => sink.skip = pre_skip,
         _ => {}
     }
-    // Vorbis in Ogg: once the first page's packets are decoded, trim to the granule positions.
-    let mut first_page = bounds.filter(|_| stream.codec_id == CodecId::Vorbis).map(|x| (x.first_packets, x.first_granule, x.last));
-    let mut packets = 0usize;
     loop {
         let packet = match demux.read_packet() {
             Ok(p) => p,
@@ -960,16 +942,6 @@ fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&
         }
         if let Some(r) = dec.decode(&packet.data, sink)? {
             rate = r;
-        }
-        packets += 1;
-        if let Some((n, granule, last)) = first_page
-            && packets >= n
-        {
-            first_page = None;
-            let decoded = sink.frames;
-            sink.drop_front(decoded.saturating_sub(granule));
-            let start = granule.saturating_sub(decoded);
-            sink.room = last.map(|last| last.saturating_sub(start).saturating_sub(sink.frames));
         }
     }
     dec.flush(sink)?;
@@ -986,19 +958,12 @@ enum PacketDecoder {
     },
     Mp3(Box<rusty_mp3::Mp3Decoder>),
     Aac(Box<rusty_aac::AacDecoder>),
-    Vorbis(Box<Vorbis>),
     Opus {
         dec: Box<rusty_opus::OpusDecoder>,
         channels: usize,
         buf: Vec<f32>,
         gain: f32,
     },
-}
-
-struct Vorbis {
-    ident: lewton::header::IdentHeader,
-    setup: lewton::header::SetupHeader,
-    pwr: lewton::audio::PreviousWindowRight,
 }
 
 /// The fields of an `OpusHead` packet that decoding needs.
@@ -1035,16 +1000,6 @@ impl PacketDecoder {
             }
             CodecId::Mp3 => PacketDecoder::Mp3(Box::default()),
             CodecId::Aac => PacketDecoder::Aac(Box::new(rusty_aac::AacDecoder::with_config_bytes(&stream.extradata).map_err(malformed)?)),
-            CodecId::Vorbis => {
-                let headers = unpack_headers(&stream.extradata);
-                let (Some(id), Some(setup)) = (headers.first(), headers.get(2)) else {
-                    return Err(AudioError::Malformed("Vorbis track without its three headers".into()));
-                };
-                let ident = lewton::header::read_header_ident(id).map_err(|e| malformed(format!("Vorbis: {e:?}")))?;
-                let setup = lewton::header::read_header_setup(setup, ident.audio_channels, (ident.blocksize_0, ident.blocksize_1))
-                    .map_err(|e| malformed(format!("Vorbis: {e:?}")))?;
-                PacketDecoder::Vorbis(Box::new(Vorbis { ident, setup, pwr: lewton::audio::PreviousWindowRight::new() }))
-            }
             CodecId::Opus => {
                 let head = opus_head(&stream.extradata).ok_or_else(|| AudioError::Malformed("Opus track without OpusHead".into()))?;
                 if head.channels == 0 || head.channels > 2 || head.mapping > 1 {
@@ -1092,20 +1047,6 @@ impl PacketDecoder {
                 Err(rusty_aac::Error::Again) => Ok(None),
                 Err(e) => sink.packet_error(e).map(|()| None),
             },
-            PacketDecoder::Vorbis(v) => {
-                match lewton::audio::read_audio_packet_generic::<Vec<Vec<f32>>>(&v.ident, &v.setup, data, &mut v.pwr) {
-                    Ok(pcm) => {
-                        let n = pcm.iter().map(Vec::len).min().unwrap_or(0);
-                        if n > 0 {
-                            let mut pcm = pcm;
-                            vorbis_to_wav_order(&mut pcm);
-                            sink.planar(&pcm, n, |x| x)?;
-                        }
-                    }
-                    Err(e) => sink.packet_error(format!("Vorbis: {e:?}"))?,
-                }
-                Ok(None)
-            }
             PacketDecoder::Opus { dec, channels, buf, gain } => {
                 match dec.decode(data, OPUS_MAX_FRAME, buf) {
                     Ok(n) => {
@@ -1131,76 +1072,37 @@ impl PacketDecoder {
     }
 }
 
-/// The Vorbis setup headers rff packs into `extradata` as (u32 LE length, bytes) each.
-fn unpack_headers(mut b: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    while let Some(len) = le_u32(b, 0) {
-        let Some(h) = b.get(4..4usize.saturating_add(len as usize)) else { break };
-        out.push(h);
-        b = b.get(4 + h.len()..).unwrap_or_default();
-    }
-    out
-}
-
-/// Vorbis channel order (Vorbis I §4.3.9) to WAV order, as symphonia outputs it.
-fn vorbis_to_wav_order(pcm: &mut [Vec<f32>]) {
-    let map: &[usize] = match pcm.len() {
-        3 => &[0, 2, 1],
-        5 => &[0, 2, 1, 3, 4],
-        6 => &[0, 2, 1, 5, 3, 4],
-        7 => &[0, 2, 1, 6, 5, 3, 4],
-        8 => &[0, 2, 1, 7, 5, 6, 3, 4],
-        _ => return,
-    };
-    let src: Vec<Vec<f32>> = map.iter().map(|&i| std::mem::take(&mut pcm[i])).collect();
-    for (dst, s) in pcm.iter_mut().zip(src) {
-        *dst = s;
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Ogg
 
-/// The codec of the first packet of an Ogg file.
+/// The codec of the first packet of an Ogg file: Opus comes here; Vorbis, FLAC and the rest go to
+/// symphonia.
 fn ogg_codec(b: &[u8]) -> Option<Route> {
     let segments = usize::from(*b.get(26)?);
     let packet = b.get(27 + segments..)?;
-    if packet.starts_with(b"OpusHead") {
-        Some(Route::OggOpus)
-    } else if packet.starts_with(b"\x01vorbis") {
-        Some(Route::OggVorbis)
-    } else {
-        None
-    }
+    packet.starts_with(b"OpusHead").then_some(Route::OggOpus)
 }
 
 /// What the pages of the first logical stream say about its length: the granule position of the
-/// first page that ends audio packets and how many it ends, and the granule position of the last
-/// page if it carries the end-of-stream flag.
+/// last page if it carries the end-of-stream flag. `None` when no page ends an audio packet.
 struct OggBounds {
-    first_granule: u64,
-    first_packets: usize,
     last: Option<u64>,
 }
 
 fn ogg_bounds(b: &[u8], headers: usize) -> Option<OggBounds> {
     let (mut pos, mut serial, mut ended) = (0usize, None, 0usize);
-    let (mut first, mut last) = (None, None);
+    let (mut audio, mut last) = (false, None);
     while let Some(page) = b.get(pos..).filter(|p| p.starts_with(b"OggS")) {
         let segments = usize::from(*page.get(26)?);
         let lacing = page.get(27..27 + segments)?;
         let next = 27 + segments + lacing.iter().map(|&l| usize::from(l)).sum::<usize>();
         let (flags, granule, id) = (*page.get(5)?, le_u64(page, 6)?, le_u32(page, 14)?);
         if *serial.get_or_insert(id) == id {
-            let before = ended;
             ended += lacing.iter().filter(|&&l| l < 255).count();
-            if first.is_none() && ended > headers && granule != u64::MAX {
-                first = Some((granule, ended - before.max(headers)));
-            }
+            audio |= ended > headers && granule != u64::MAX;
             last = (granule != u64::MAX).then_some((granule, flags & 4 != 0));
         }
         pos += next;
     }
-    let (first_granule, first_packets) = first?;
-    Some(OggBounds { first_granule, first_packets, last: last.filter(|&(_, eos)| eos).map(|(g, _)| g) })
+    audio.then(|| OggBounds { last: last.filter(|&(_, eos)| eos).map(|(g, _)| g) })
 }
