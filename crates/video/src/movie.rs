@@ -415,13 +415,8 @@ impl Movie {
                 Ok(Frame { width: f.width, height: f.height, rgba, index, time })
             }
             Codec::Jpeg => {
-                let img = image::load_from_memory_with_format(&data, image::ImageFormat::Jpeg).map_err(|e| VideoError::Decode(e.to_string()))?;
-                let rgba = img.to_rgba8();
-                let (width, height) = rgba.dimensions();
-                if u64::from(width) * u64::from(height) > MAX_PIXELS {
-                    return Err(VideoError::Decode("picture too large".into()));
-                }
-                Ok(Frame { width, height, rgba: rgba.into_raw(), index, time })
+                let (width, height, rgba) = crate::jpeg::decode_rgba8(&data, MAX_PIXELS).map_err(VideoError::Decode)?;
+                Ok(Frame { width, height, rgba, index, time })
             }
             _ => Err(VideoError::Unsupported("not an intra-frame codec".into())),
         }

@@ -1795,8 +1795,6 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
- "zune-core",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3475,6 +3473,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "402d9f234b96d41e863fcf63eea4385be52ec7ee61cd68a4c615cc6a9cc6f3df"
 
 [[package]]
+name = "rusty_jpeg"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3794e723ee5f142ba039039aa701e42263851a0f3921116ec0d389adede2211"
+
+[[package]]
 name = "rusty_json_turbo"
 version = "0.3.2"
 source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
@@ -3971,9 +3975,9 @@ dependencies = [
 name = "soundcraft-video"
 version = "0.10.0"
 dependencies = [
- "image",
  "proptest",
  "rayon",
+ "rusty_jpeg",
  "serde",
  "thiserror 2.0.21",
 ]
