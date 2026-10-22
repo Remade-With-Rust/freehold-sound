@@ -29,7 +29,6 @@ pub mod bitstream;
 pub mod convert;
 pub mod h264;
 pub mod isobmff;
-mod jpeg;
 mod movie;
 pub mod prores;
 pub mod synth;

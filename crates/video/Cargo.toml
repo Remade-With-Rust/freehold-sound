@@ -16,7 +16,7 @@ threads = ["dep:rayon"]
 [dependencies]
 thiserror.workspace = true
 serde.workspace = true
-rusty_jpeg.workspace = true
+image = { workspace = true, features = ["jpeg"] }
 rayon = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -175,8 +175,9 @@ pub fn mjpeg_mov(n: usize) -> Result<Vec<u8>> {
     let mut mw = Mp4Writer::new(Cursor::new(Vec::new()), WriterOptions::new(Brand::Mov)).map_err(err)?;
     let t = mw.add_track(TrackConfig::new(SampleEntry::jpeg(w as u16, h as u16), 10)).map_err(err)?;
     for i in 0..n.min(10_000) {
-        let rgb = vec![(30 * (i % 9)) as u8; (w * h * 3) as usize];
-        let jpg = crate::jpeg::encode_rgb8(w as u16, h as u16, &rgb, 95).map_err(err)?;
+        let img = image::RgbImage::from_pixel(w, h, image::Rgb([(30 * (i % 9)) as u8; 3]));
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 95).encode_image(&img).map_err(err)?;
         mw.write_sample(t, WriteSample { data: &jpg, duration: 1, composition_offset: 0, is_sync: true }).map_err(err)?;
     }
     Ok(mw.finish().map_err(err)?.into_inner())
