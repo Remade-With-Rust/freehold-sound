@@ -39,7 +39,24 @@ rayon = "1"
 proptest = "1"
 
 # audio
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "vorbis", "ogg", "wav", "pcm", "aiff", "isomp4", "aac", "alac", "adpcm", "caf", "mkv"] }
+# Compressed formats the Remade With Rust decoders below don't cover: ALAC, CAF, MP1/MP2, MS ADPCM,
+# A-law/µ-law and other compressed WAV and AIFF-C, FLAC in Ogg, MP3 in MP4.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "wav", "pcm", "aiff", "isomp4", "aac", "alac", "adpcm", "caf", "mkv"] }
+# Remade With Rust audio decoders (crates/audio-io/src/house.rs): FLAC, MP3 (Layer III), AAC,
+# Opus, IMA ADPCM, and the MP4 / Matroska / Ogg demuxers.
+rusty_flac = "0.2.1"
+rusty_mp3 = "1.0.1"
+rusty_aac = "1.1.1"
+rusty-opus = "1.0.2"
+rusty_esp_audio-core = "0.1.2"
+rff-core = "0.2.4"
+rff-format = "0.2.4"
+rff-format-mp4 = "0.2.4"
+rff-format-mkv = "0.2.4"
+rff-format-ogg = "0.2.4"
+# Vorbis decoding (third-party: there is no Remade With Rust Vorbis decoder; rff-codec-vorbis wraps
+# the same crate but only to 16-bit samples).
+lewton = "0.10"
 rustfft = "6"
 # Session bundles (one file holding a session and its audio, for the browser): stored entries only.
 zip = { version = "9", default-features = false }
@@ -54,7 +71,10 @@ egui = "0.36"
 eframe = { version = "0.36", default-features = false }
 egui_kittest = "0.36"
 rfd = "0.17"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# JPEG frames in movies (crates/video). PNG is read and written with rusty_png below.
+image = { version = "0.25", default-features = false }
+# PNG read and write (Remade With Rust): control-channel screenshots and the app icon.
+rusty_png = "0.3.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

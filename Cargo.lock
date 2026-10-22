@@ -569,6 +569,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "byteorder"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+
+[[package]]
 name = "byteorder-lite"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1149,6 +1155,12 @@ checksum = "52c8d4141cf0f60fb2f7aefaf352d3ffa5171ef0ab09731c64391801e95e48f1"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
 
 [[package]]
 name = "encoding_rs"
@@ -1992,6 +2004,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "ogg",
+ "tinyvec",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.190"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2670,6 +2693,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ogg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6951b4e8bf21c8193da321bcce9c9dd2e13c858fe078bf9054a288b419ae5d6e"
+dependencies = [
+ "byteorder",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3243,6 +3275,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "rff-core"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "868b8d79b0819bfa63277238ca968373ebebc06637c64abafc58a7e0502ee7fb"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rff-format"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c32f9ba14e6304d258a42d94e8794bcedf804e5d1d0827c0d598f411e421e30c"
+dependencies = [
+ "rff-core",
+]
+
+[[package]]
+name = "rff-format-mkv"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98d1b7a585aff4c8b3894d2c7dbd384a5889d7c773c85d2c6ea12aa8a32e76bf"
+dependencies = [
+ "rff-core",
+ "rff-format",
+ "rff-subtitle",
+]
+
+[[package]]
+name = "rff-format-mp4"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e12d30bdff9950bd5e9ddc7a25d7c96c951ee9da7114bdfe5ff1a5d37b153d8"
+dependencies = [
+ "rff-core",
+ "rff-format",
+]
+
+[[package]]
+name = "rff-format-ogg"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f7f50739a4190cce722983f26e87301eb7feba632b62c760bedcdb069fecbcc"
+dependencies = [
+ "rff-core",
+ "rff-format",
+]
+
+[[package]]
+name = "rff-subtitle"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75e215a66ac3f6aed735699eac72b811097b568d8b477b6540f17f5790610903"
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3322,6 +3409,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-opus"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46604e6809c06441da1cfdde1f0cc25a4f2bf42c7d005aa387c2875c02d78762"
+
+[[package]]
+name = "rusty_aac"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9408128402e729f7f5b71f05870198b9140bcb597e6e09dddc75f1272f7aec48"
+
+[[package]]
 name = "rusty_alloc"
 version = "2.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3342,6 +3441,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty_esp_audio-core"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27a914ecd659f7706822ec3161490d166b1da32ca79a805557ed35fc586b0194"
+dependencies = [
+ "embedded-hal",
+ "libm",
+ "rusty_esp_core",
+ "rusty_esp_dsp",
+]
+
+[[package]]
+name = "rusty_esp_core"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8cd4b945faea70ba6ff555dc7208b86a29761b31952135d433565f57bb742cc"
+
+[[package]]
+name = "rusty_esp_dsp"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc7bb8823b59d07b65a1cdcceb19cb346c83d05f04f02a01febb20312d23a835"
+dependencies = [
+ "libm",
+ "rusty_esp_core",
+]
+
+[[package]]
+name = "rusty_flac"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "402d9f234b96d41e863fcf63eea4385be52ec7ee61cd68a4c615cc6a9cc6f3df"
+
+[[package]]
 name = "rusty_json_turbo"
 version = "0.3.2"
 source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
@@ -3358,6 +3491,26 @@ dependencies = [
 name = "rusty_json_turbo-accel"
 version = "0.3.2"
 source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
+
+[[package]]
+name = "rusty_mp3"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f155ad4adb047b1a477c4b2788a20809e655e5bb7dce3061e34edf5fa92e1976"
+
+[[package]]
+name = "rusty_png"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a05ed49d4601aea04f4e5ecbd0d04eb0e73f7c31ada849e7bf9e7b37eb23c05"
+dependencies = [
+ "bitflags 1.3.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
+ "simd-adler32",
+]
 
 [[package]]
 name = "same-file"
@@ -3636,8 +3789,19 @@ dependencies = [
 name = "soundcraft-audio-io"
 version = "0.10.0"
 dependencies = [
+ "lewton",
  "log",
  "proptest",
+ "rff-core",
+ "rff-format",
+ "rff-format-mkv",
+ "rff-format-mp4",
+ "rff-format-ogg",
+ "rusty-opus",
+ "rusty_aac",
+ "rusty_esp_audio-core",
+ "rusty_flac",
+ "rusty_mp3",
  "serde",
  "serde_json",
  "symphonia",
@@ -3784,8 +3948,8 @@ dependencies = [
  "craft-ui",
  "egui",
  "egui_kittest",
- "image",
  "log",
+ "rusty_png",
  "serde",
  "serde_json",
  "soundcraft-au-host",
@@ -3890,7 +4054,6 @@ dependencies = [
  "symphonia-codec-adpcm",
  "symphonia-codec-alac",
  "symphonia-codec-pcm",
- "symphonia-codec-vorbis",
  "symphonia-core",
  "symphonia-format-caf",
  "symphonia-format-isomp4",
@@ -3963,17 +4126,6 @@ checksum = "4e89d716c01541ad3ebe7c91ce4c8d38a7cf266a3f7b2f090b108fb0cb031d95"
 dependencies = [
  "log",
  "symphonia-core",
-]
-
-[[package]]
-name = "symphonia-codec-vorbis"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f025837c309cd69ffef572750b4a2257b59552c5399a5e49707cc5b1b85d1c73"
-dependencies = [
- "log",
- "symphonia-core",
- "symphonia-utils-xiph",
 ]
 
 [[package]]
@@ -4190,6 +4342,12 @@ dependencies = [
  "displaydoc",
  "zerovec",
 ]
+
+[[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"

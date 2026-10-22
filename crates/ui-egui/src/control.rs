@@ -284,11 +284,10 @@ pub fn png_bytes(img: &egui::ColorImage) -> Result<Vec<u8>, String> {
     for c in &img.pixels {
         raw.extend_from_slice(&c.to_array());
     }
-    let buf = image::RgbaImage::from_raw(u32::try_from(w).map_err(|e| e.to_string())?, u32::try_from(h).map_err(|e| e.to_string())?, raw)
-        .ok_or("bad image size")?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    buf.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(out.into_inner())
+    if raw.len() != w * h * 4 {
+        return Err("bad image size".into());
+    }
+    crate::png::encode_rgba8(u32::try_from(w).map_err(|e| e.to_string())?, u32::try_from(h).map_err(|e| e.to_string())?, &raw)
 }
 
 fn encode(img: &egui::ColorImage, path: Option<&str>) -> Value {

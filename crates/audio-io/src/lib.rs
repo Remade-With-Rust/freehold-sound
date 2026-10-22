@@ -4,8 +4,9 @@
 //!
 //! * [`detect_format`] / [`probe`] / [`decode`] read WAV (PCM 8/16/24/32, float 32/64,
 //!   `WAVE_FORMAT_EXTENSIBLE`, RF64/BW64, BWF `bext`) and AIFF/AIFF-C (big-endian, `sowt`,
-//!   `fl32`/`fl64`) with native readers, and everything else (FLAC, MP3, Ogg Vorbis, AAC/ALAC in
-//!   MP4, CAF, Matroska, ADPCM/A-law/µ-law WAV, ...) through `symphonia`.
+//!   `fl32`/`fl64`) with native readers; FLAC, MP3, AAC (ADTS, MP4, Matroska), Opus and Vorbis
+//!   (Ogg, Matroska) and IMA ADPCM WAV with the Remade With Rust decoders (`house`); and the rest
+//!   (ALAC, CAF, MP1/MP2, MS ADPCM/A-law/µ-law WAV, compressed AIFF-C, ...) through `symphonia`.
 //! * [`encode`] writes WAV/BWF (RF64 above 4 GiB), AIFF / AIFF-C `fl32`, and FLAC (built-in
 //!   encoder), with optional TPDF dither.
 //! * [`wav_float_header`] heads a float WAV written while it grows (recording).
@@ -18,6 +19,7 @@ mod aiff;
 mod buffer;
 mod caf;
 mod flac;
+mod house;
 mod mp4;
 mod pcm;
 pub mod peaks;
@@ -137,7 +139,7 @@ impl Default for EncodeOptions {
 }
 
 /// Size of an ID3v2 tag at the start of `b`, if there is one.
-fn id3v2_len(b: &[u8]) -> Option<usize> {
+pub(crate) fn id3v2_len(b: &[u8]) -> Option<usize> {
     if b.get(..3)? != b"ID3" {
         return None;
     }
@@ -201,6 +203,35 @@ fn detect_by_ext(ext: &str) -> FileFormat {
     }
 }
 
+/// Whether a house decoder's error should send the file to symphonia instead: anything but a size
+/// limit, so a file symphonia read before still opens.
+fn retry_with_symphonia(e: &AudioError) -> bool {
+    if matches!(e, AudioError::TooLarge(_)) {
+        return false;
+    }
+    log::warn!("house decoder failed ({e}); trying symphonia");
+    true
+}
+
+/// [`probe`] for the files the native WAV/AIFF readers don't take: the Remade With Rust decoders
+/// for the formats they cover (`house`), symphonia for the rest.
+fn codec_probe(bytes: &[u8], format: FileFormat) -> Result<AudioInfo> {
+    match house::route(bytes).and_then(|r| house::probe(bytes, r, format)) {
+        Some(Err(e)) if retry_with_symphonia(&e) => symph::probe(bytes, format),
+        Some(r) => r,
+        None => symph::probe(bytes, format),
+    }
+}
+
+/// [`decode`] for the files the native WAV/AIFF readers don't take (see [`codec_probe`]).
+fn codec_decode(bytes: &[u8], format: FileFormat) -> Result<(AudioInfo, AudioBuffer)> {
+    match house::route(bytes).and_then(|r| house::decode(bytes, r, format)) {
+        Some(Err(e)) if retry_with_symphonia(&e) => symph::decode(bytes, format),
+        Some(r) => r,
+        None => symph::decode(bytes, format),
+    }
+}
+
 /// Identify a file by its magic bytes, falling back to the extension hint (`"wav"`, `".flac"`).
 pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> FileFormat {
     detect_by_magic(bytes, 0).unwrap_or_else(|| ext_hint.map(detect_by_ext).unwrap_or(FileFormat::Other))
@@ -213,16 +244,16 @@ pub fn probe(bytes: &[u8], ext_hint: Option<&str>) -> Result<AudioInfo> {
         FileFormat::Wav if wav::is_wav(bytes) => match wav::parse(bytes)? {
             wav::WavParse::Native(l) => Ok(l.info),
             wav::WavParse::Foreign { bwf } => {
-                let mut info = symph::probe(bytes, format)?;
+                let mut info = codec_probe(bytes, format)?;
                 info.bwf = bwf;
                 Ok(info)
             }
         },
         FileFormat::Aiff if aiff::is_aiff(bytes) => match aiff::parse(bytes)? {
             aiff::AiffParse::Native(l) => Ok(l.info),
-            aiff::AiffParse::Foreign => symph::probe(bytes, format),
+            aiff::AiffParse::Foreign => codec_probe(bytes, format),
         },
-        _ => symph::probe(bytes, format),
+        _ => codec_probe(bytes, format),
     }
 }
 
@@ -238,7 +269,7 @@ pub fn decode(bytes: &[u8], ext_hint: Option<&str>) -> Result<(AudioInfo, AudioB
                 Ok((info, buf))
             }
             wav::WavParse::Foreign { bwf } => {
-                let (mut info, buf) = symph::decode(bytes, format)?;
+                let (mut info, buf) = codec_decode(bytes, format)?;
                 info.bwf = bwf;
                 Ok((info, buf))
             }
@@ -250,9 +281,9 @@ pub fn decode(bytes: &[u8], ext_hint: Option<&str>) -> Result<(AudioInfo, AudioB
                 info.frames = buf.frames() as u64;
                 Ok((info, buf))
             }
-            aiff::AiffParse::Foreign => symph::decode(bytes, format),
+            aiff::AiffParse::Foreign => codec_decode(bytes, format),
         },
-        _ => symph::decode(bytes, format),
+        _ => codec_decode(bytes, format),
     }
 }
 

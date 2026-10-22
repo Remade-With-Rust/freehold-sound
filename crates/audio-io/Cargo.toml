@@ -1,6 +1,6 @@
 [package]
 name = "soundcraft-audio-io"
-description = "SoundCraft audio file I/O: WAV/BWF/RF64, AIFF/AIFF-C native readers and writers, FLAC encoder, symphonia-backed decode of compressed formats, waveform peaks"
+description = "SoundCraft audio file I/O: WAV/BWF/RF64, AIFF/AIFF-C native readers and writers, FLAC encoder, decode of compressed formats (Remade With Rust codecs, symphonia for the rest), waveform peaks"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,17 @@ serde.workspace = true
 thiserror.workspace = true
 log.workspace = true
 symphonia.workspace = true
+rusty_flac.workspace = true
+rusty_mp3.workspace = true
+rusty_aac.workspace = true
+rusty-opus.workspace = true
+rusty_esp_audio-core.workspace = true
+rff-core.workspace = true
+rff-format.workspace = true
+rff-format-mp4.workspace = true
+rff-format-mkv.workspace = true
+rff-format-ogg.workspace = true
+lewton.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
