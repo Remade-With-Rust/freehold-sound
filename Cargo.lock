@@ -3322,6 +3322,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty_alloc"
+version = "2.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "318c1ca44267aa30e631ed57f8c1db3e25991374bdadc35d97db11b65faba496"
+dependencies = [
+ "libc",
+ "portable-atomic",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "rusty_alloc-api"
+version = "2.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "613568557b57208dff4fa2cdb1ada1bc98339d3cc3ab9533edd712c4946165b4"
+dependencies = [
+ "rusty_alloc",
+]
+
+[[package]]
+name = "rusty_json_turbo"
+version = "0.3.2"
+source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
+dependencies = [
+ "itoa",
+ "memchr",
+ "rusty_json_turbo-accel",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
+name = "rusty_json_turbo-accel"
+version = "0.3.2"
+source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3387,14 +3425,9 @@ dependencies = [
 [[package]]
 name = "serde_json"
 version = "1.0.151"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+source = "git+https://github.com/Remade-With-Rust/rusty_json_turbo?rev=fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34#fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34"
 dependencies = [
- "itoa",
- "memchr",
- "serde",
- "serde_core",
- "zmij",
+ "rusty_json_turbo",
 ]
 
 [[package]]
@@ -3581,6 +3614,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "rfd",
+ "rusty_alloc-api",
  "serde_json",
  "soundcraft-engine",
  "soundcraft-playback",
@@ -3637,6 +3671,7 @@ dependencies = [
 name = "soundcraft-cli"
 version = "0.10.0"
 dependencies = [
+ "rusty_alloc-api",
  "serde_json",
  "soundcraft-audio-io",
  "soundcraft-automation",
@@ -3804,6 +3839,7 @@ dependencies = [
  "js-sys",
  "log",
  "rfd",
+ "rusty_alloc-api",
  "serde_json",
  "soundcraft-engine",
  "soundcraft-model",

@@ -15,6 +15,7 @@ workspace = true
 asio = ["soundcraft-playback/asio"]
 
 [dependencies]
+rusty_alloc-api = { workspace = true }
 soundcraft-engine.workspace = true
 soundcraft-ui-egui.workspace = true
 soundcraft-playback.workspace = true

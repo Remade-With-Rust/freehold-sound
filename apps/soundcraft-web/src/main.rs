@@ -18,6 +18,11 @@
 //! empty session instead of the demo.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
+/// The process allocator: rusty_alloc (Remade With Rust), pure Rust. A double free aborts instead
+/// of handing one block to two owners.
+#[global_allocator]
+static ALLOC: rusty_alloc_api::RustyAlloc = rusty_alloc_api::RustyAlloc;
+
 #[cfg(target_arch = "wasm32")]
 mod web;
 
