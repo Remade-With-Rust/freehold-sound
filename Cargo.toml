@@ -70,10 +70,11 @@ egui = "0.36"
 eframe = { version = "0.36", default-features = false }
 egui_kittest = "0.36"
 rfd = "0.17"
-# JPEG frames in movies (crates/video). PNG is read and written with rusty_png below.
-image = { version = "0.25", default-features = false }
 # PNG read and write (Remade With Rust): control-channel screenshots and the app icon.
 rusty_png = "0.3.2"
+# JPEG read and write (Remade With Rust): Motion JPEG movie frames. Its licence carries the IJG
+# terms; see NOTICE.
+rusty_jpeg = "0.4.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
