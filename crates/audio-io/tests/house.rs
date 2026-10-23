@@ -85,3 +85,95 @@ fn a_damaged_flac_frame_is_skipped_and_the_rest_decodes() {
     assert_eq!(out.channels[1][out.frames() - tail..], clean.channels[1][clean.frames() - tail..]);
     assert_eq!(out.channels[0][..tail], clean.channels[0][..tail]);
 }
+
+/// One Ogg page holding `packet` whole, with its CRC.
+fn ogg_page(out: &mut Vec<u8>, flags: u8, granule: u64, seq: u32, packet: &[u8]) {
+    let start = out.len();
+    out.extend_from_slice(b"OggS\0");
+    out.push(flags);
+    out.extend_from_slice(&granule.to_le_bytes());
+    out.extend_from_slice(&7u32.to_le_bytes());
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.push((packet.len() / 255 + 1) as u8);
+    out.extend(std::iter::repeat_n(255u8, packet.len() / 255));
+    out.push((packet.len() % 255) as u8);
+    out.extend_from_slice(packet);
+    let crc = out[start..]
+        .iter()
+        .fold(0u32, |c, &x| (0..8).fold(c ^ (u32::from(x) << 24), |c, _| if c & 0x8000_0000 != 0 { (c << 1) ^ 0x04c1_1db7 } else { c << 1 }));
+    out[start + 22..start + 26].copy_from_slice(&crc.to_le_bytes());
+}
+
+/// A stereo tone of `n` frames encoded with the house Vorbis encoder, one packet per Ogg page, and
+/// where each page starts. The granule positions are counted as libvorbis counts them (the first
+/// audio packet decodes to nothing; the encoder's own count starts a packet earlier), and the last
+/// page ends the stream `padding` frames before the end of its packet.
+fn ogg_vorbis(n: usize, padding: u64) -> (Vec<f32>, Vec<u8>, Vec<usize>, u64) {
+    let pcm: Vec<f32> = (0..n).flat_map(|i| [((i as f32) * 0.02).sin() * 0.4, ((i as f32) * 0.031).sin() * 0.4]).collect();
+    let mut enc = rff_codec_vorbis::rusty_vorbis::VorbisEncoder::default();
+    enc.push_pcm_f32(&pcm, 2, 44_100).unwrap();
+    enc.finish();
+    let mut packets = Vec::new();
+    while let Ok(p) = enc.next_packet() {
+        packets.push(p);
+    }
+    let (mut file, mut starts) = (Vec::new(), Vec::new());
+    let (last, first_audio) = (packets.len() - 1, packets[3].duration);
+    let end = (packets[last].pts - first_audio) as u64 - padding;
+    for (i, p) in packets.iter().enumerate() {
+        starts.push(file.len());
+        let (flags, granule) = match i {
+            0 => (2, 0),
+            1 | 2 => (0, 0),
+            _ if i == last => (4, end),
+            _ => (0, (p.pts - first_audio) as u64),
+        };
+        ogg_page(&mut file, flags, granule, i as u32, &p.data);
+    }
+    (pcm, file, starts, end)
+}
+
+#[test]
+fn ogg_vorbis_decodes_to_its_final_granule() {
+    let (_, untrimmed, _, whole) = ogg_vorbis(44_100, 0);
+    let (_, all) = decode(&untrimmed, Some("ogg")).unwrap();
+    assert_eq!(all.frames() as u64, whole);
+    // The end-of-stream page says the last 300 frames are the encoder's padding: they go.
+    let (pcm, file, _, end) = ogg_vorbis(44_100, 300);
+    assert_eq!(end, whole - 300);
+    let info = probe(&file, Some("ogg")).unwrap();
+    assert_eq!(
+        (info.format, info.sample_format, info.sample_rate, info.channels, info.frames),
+        (FileFormat::Ogg, SampleFormat::Compressed, 44_100, 2, end)
+    );
+    let (_, buf) = decode(&file, Some("ogg")).unwrap();
+    assert_eq!((buf.frames() as u64, buf.num_channels()), (end, 2));
+    assert_eq!(buf.channels[0][..], all.channels[0][..end as usize]);
+    // Lossy, and the encoder starts its output a block late, so compare the tone's level: the
+    // mean of |x| of a 0.4 sine is about 0.255.
+    let level = |x: &mut dyn Iterator<Item = f32>| x.map(f32::abs).sum::<f32>() / end as f32;
+    let (want, got) = (level(&mut pcm.iter().skip(1).step_by(2).take(end as usize).copied()), level(&mut buf.channels[1].iter().copied()));
+    assert!((got - want).abs() < 0.1 * want, "{got} vs {want}");
+}
+
+#[test]
+fn an_ogg_vorbis_page_cut_short_is_left_out() {
+    let (_, file, starts, _) = ogg_vorbis(44_100, 0);
+    let cut = starts[starts.len() - 3];
+    let (_, whole_pages) = decode(&file[..cut], Some("ogg")).unwrap();
+    let (_, cut_short) = decode(&file[..cut + 40], Some("ogg")).unwrap();
+    assert!(whole_pages.frames() > 30_000);
+    assert_eq!(cut_short.channels, whole_pages.channels);
+}
+
+#[test]
+fn an_ogg_vorbis_page_failing_its_crc_still_opens() {
+    let (_, mut file, starts, _) = ogg_vorbis(44_100, 0);
+    // Damage a page's audio: its CRC no longer matches, and the file goes to symphonia.
+    let at = starts[starts.len() / 2] + 40;
+    file[at] ^= 0x5A;
+    let (info, buf) = decode(&file, Some("ogg")).unwrap();
+    assert_eq!((info.channels, buf.num_channels()), (2, 2));
+    assert!(buf.frames() > 30_000, "{}", buf.frames());
+}

@@ -4,9 +4,9 @@
 //!
 //! * [`detect_format`] / [`probe`] / [`decode`] read WAV (PCM 8/16/24/32, float 32/64,
 //!   `WAVE_FORMAT_EXTENSIBLE`, RF64/BW64, BWF `bext`) and AIFF/AIFF-C (big-endian, `sowt`,
-//!   `fl32`/`fl64`) with native readers; FLAC, MP3, AAC (ADTS, MP4, Matroska), Opus (Ogg,
-//!   Matroska) and IMA ADPCM WAV with the Remade With Rust decoders (`house`); and the rest (Vorbis,
-//!   ALAC, CAF, MP1/MP2, MS ADPCM/A-law/µ-law WAV, compressed AIFF-C, ...) through `symphonia`.
+//!   `fl32`/`fl64`) with native readers; FLAC, MP3, AAC (ADTS, MP4, Matroska), Opus and Vorbis
+//!   (Ogg, Matroska) and IMA ADPCM WAV with the Remade With Rust decoders (`house`); and the rest
+//!   (ALAC, CAF, MP1/MP2, MS ADPCM/A-law/µ-law WAV, compressed AIFF-C, ...) through `symphonia`.
 //! * [`encode`] writes WAV/BWF (RF64 above 4 GiB), AIFF / AIFF-C `fl32`, and FLAC (built-in
 //!   encoder), with optional TPDF dither.
 //! * [`wav_float_header`] heads a float WAV written while it grows (recording).

@@ -4,23 +4,27 @@
 //! * MP3 (MPEG-1/2/2.5 Layer III): `rusty_mp3`;
 //! * AAC in ADTS, MP4/M4A and Matroska: `rusty_aac` (MP4 demuxed by `rff-format-mp4`);
 //! * Opus in Ogg and Matroska/WebM: `rusty-opus` (symphonia 0.5 has no Opus decoder);
+//! * Vorbis in Ogg and Matroska/WebM: `rusty_vorbis`, through `rff-codec-vorbis`, which outputs
+//!   what FFmpeg's decoder does: `f32`, more than two channels in WAV order, and an Ogg stream
+//!   trimmed to its final granule position;
 //! * IMA ADPCM in WAV: `rusty_esp_audio-core`.
 //!
-//! [`route`] decides which files come here. Everything else stays on symphonia (`symph`): Vorbis
-//! (Ogg and Matroska; symphonia's decoder is faster than the alternatives, see
-//! Remade-With-Rust/remade_ffmpeg_rs#49), ALAC, CAF, MP1/MP2, MS ADPCM, A-law/µ-law and other
-//! compressed WAV and AIFF-C, FLAC in Ogg, AAC in CAF, MP3 in MP4, and any covered format whose
-//! first frame isn't where these readers expect it.
+//! [`route`] decides which files come here. Everything else stays on symphonia (`symph`): ALAC,
+//! CAF, MP1/MP2, MS ADPCM, A-law/µ-law and other compressed WAV and AIFF-C, FLAC in Ogg, AAC in
+//! CAF, MP3 in MP4, Opus with more than two channels, and any covered format whose first frame
+//! isn't where these readers expect it or that a house decoder rejects.
 //!
 //! The results follow symphonia's (`symph`) conventions, so a file decodes to the same samples
 //! either way: planar `f32` at full scale, non-finite samples as 0, MP3 trimmed by its LAME tag and
-//! Xing frame count, the same `AudioInfo` fields and the same limits. Decoders are
-//! third-party-free Rust, but a panic inside one still becomes an error.
+//! Xing frame count, the same `AudioInfo` fields and the same limits. Vorbis is the exception: it
+//! follows FFmpeg (WAV channel order, Ogg end trim), where symphonia kept Vorbis order and the
+//! encoder's end padding. Decoders are third-party-free Rust, but a panic inside one still becomes
+//! an error.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use rff_core::{CodecId, Error as RffError, MediaType};
+use rff_core::{CodecId, Error as RffError, Frame, MediaType, Packet, SampleFormat as RffSampleFormat};
 use rff_format::{Demuxer, FormatRegistry, Stream};
 
 use crate::pcm::{MAX_DECODE_SAMPLES, be_u16, be_u32, le_u32, le_u64};
@@ -37,8 +41,10 @@ pub(crate) enum Route {
     Adts(usize),
     /// AAC in MP4 / M4A.
     Mp4,
-    /// FLAC, MP3, AAC or Opus in Matroska / WebM (Vorbis goes to symphonia).
+    /// FLAC, MP3, AAC, Vorbis or Opus in Matroska / WebM.
     Matroska,
+    /// Vorbis in Ogg.
+    OggVorbis,
     /// Opus in Ogg.
     OggOpus,
     /// IMA ADPCM in WAV.
@@ -125,6 +131,9 @@ enum Kind {
         demux: Box<dyn Demuxer>,
         stream: Box<Stream>,
         bounds: Option<OggBounds>,
+        /// Frames to drop from the end: a Matroska Vorbis track's `DiscardPadding`, which FFmpeg
+        /// applies (`rff-format-mkv` doesn't report it).
+        end_trim: u64,
     },
     Ima,
 }
@@ -150,6 +159,7 @@ fn format_of(codec: CodecId, detected: FileFormat) -> FileFormat {
         CodecId::Flac => FileFormat::Flac,
         CodecId::Mp3 => FileFormat::Mp3,
         CodecId::Aac => FileFormat::Aac,
+        CodecId::Vorbis => FileFormat::Ogg,
         _ => FileFormat::Other,
     }
 }
@@ -224,34 +234,44 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
             // The length is counted by decoding: symphonia's (from the sample table) is the decoded
             // length, priming included.
             let info = info(format_of(CodecId::Aac, detected), SampleFormat::Compressed, stream.sample_rate, stream.channels, 0)?;
-            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None, end_trim: 0 } }
         }
         Route::Matroska => {
             let Some((demux, stream)) = demux_first_audio(b, "matroska")? else { return Ok(None) };
             let sample_format = match stream.codec_id {
                 CodecId::Flac => int_format(flac_bits(&stream.extradata).unwrap_or(0)),
-                CodecId::Mp3 | CodecId::Aac | CodecId::Opus => SampleFormat::Compressed,
-                // Vorbis, and anything else: symphonia, as before.
+                CodecId::Mp3 | CodecId::Aac | CodecId::Vorbis | CodecId::Opus => SampleFormat::Compressed,
                 _ => return Ok(None),
             };
             let rate = if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate };
             // The length is counted by decoding: symphonia's matched the decoded length on every file tried.
             let info = info(format_of(stream.codec_id, detected), sample_format, rate, stream.channels, 0)?;
-            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+            let end_trim = match stream.codec_id {
+                CodecId::Vorbis => mkv_vorbis_discard_padding(b).map_or(0, |ns| ns_to_frames(ns, stream.sample_rate)),
+                _ => 0,
+            };
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None, end_trim } }
         }
-        Route::OggOpus => {
+        Route::OggOpus | Route::OggVorbis => {
+            // Vorbis is read the way FFmpeg reads it: a page cut short by the end of the file is left
+            // out, and a page that fails its CRC sends the file to symphonia, which (like FFmpeg)
+            // skips such pages.
+            let b = if route == Route::OggVorbis { b.get(..ogg_checked_len(b)?).unwrap_or(b) } else { b };
             let Some((demux, stream)) = demux_first_audio(b, "ogg")? else { return Ok(None) };
-            if stream.codec_id != CodecId::Opus {
+            let opus = stream.codec_id == CodecId::Opus;
+            if opus != (route == Route::OggOpus) || !matches!(stream.codec_id, CodecId::Opus | CodecId::Vorbis) {
                 return Ok(None);
             }
-            let bounds = ogg_bounds(b, 2);
-            // The last granule position counts the pre-skip.
-            let frames = match bounds.as_ref().and_then(|x| x.last) {
-                Some(last) => last.saturating_sub(u64::from(opus_head(&stream.extradata).map_or(0, |h| h.pre_skip))),
-                None => 0,
+            let bounds = ogg_bounds(b, if opus { 2 } else { 3 });
+            let rate = if opus { 48_000 } else { stream.sample_rate };
+            // Opus: the last granule position counts the pre-skip. Vorbis: the decoder's end trim
+            // depends on the packets (FFmpeg's rule), so `probe` counts by decoding.
+            let frames = match (opus, bounds.as_ref().and_then(|x| x.last)) {
+                (true, Some(last)) => last.saturating_sub(u64::from(opus_head(&stream.extradata).map_or(0, |h| h.pre_skip))),
+                _ => 0,
             };
-            let info = info(format_of(stream.codec_id, detected), SampleFormat::Compressed, 48_000, stream.channels, frames)?;
-            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds } }
+            let info = info(format_of(stream.codec_id, detected), SampleFormat::Compressed, rate, stream.channels, frames)?;
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds, end_trim: 0 } }
         }
         Route::ImaWav => {
             let (hdr, data) = rusty_esp_audio_core::codec::wav::WavHeader::parse(b).map_err(|e| malformed(format!("{e:?}")))?;
@@ -307,7 +327,7 @@ fn run(b: &[u8], head: Head, count_only: bool) -> Result<Option<(AudioInfo, Audi
         }
         Kind::Adts { at } => decode_adts(b, at, &mut sink)?,
         Kind::Ima => decode_ima(b, &mut sink)?,
-        Kind::Demuxed { demux, stream, bounds } => {
+        Kind::Demuxed { demux, stream, bounds, end_trim } => {
             // Room for the samples: the end granule of an Ogg stream, 1024 per packet of AAC in MP4.
             let expected = bounds
                 .as_ref()
@@ -319,7 +339,7 @@ fn run(b: &[u8], head: Head, count_only: bool) -> Result<Option<(AudioInfo, Audi
             if !count_only && declared > MAX_DECODE_SAMPLES {
                 return Err(AudioError::TooLarge(format!("{declared} samples exceeds the decode limit")));
             }
-            let Some(rate) = decode_packets(demux, &stream, bounds.as_ref(), &mut sink)? else { return Ok(None) };
+            let Some(rate) = decode_packets(demux, &stream, bounds.as_ref(), end_trim, &mut sink)? else { return Ok(None) };
             // HE-AAC decodes at twice the rate the container states.
             info.sample_rate = rate;
         }
@@ -407,6 +427,15 @@ impl Sink {
             }
         }
         Ok(())
+    }
+
+    /// Drop the last `n` frames kept.
+    fn drop_back(&mut self, n: u64) {
+        let n = n.min(self.frames);
+        self.frames -= n;
+        for ch in &mut self.planar {
+            ch.truncate(ch.len().saturating_sub(usize::try_from(n).unwrap_or(usize::MAX)));
+        }
     }
 
     /// Count a packet that failed to decode; `symph` gives up after 1000 of them with nothing
@@ -914,9 +943,9 @@ fn descriptor(b: &[u8], p: &mut usize, tag: u8) -> Option<usize> {
     Some(*p)
 }
 
-/// Decode every packet of `stream`; returns the output sample rate, or `None` for a codec the
-/// house decoders lack.
-fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&OggBounds>, sink: &mut Sink) -> Result<Option<u32>> {
+/// Decode every packet of `stream`, then drop `end_trim` frames from the end; returns the output
+/// sample rate, or `None` for a codec the house decoders lack.
+fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&OggBounds>, end_trim: u64, sink: &mut Sink) -> Result<Option<u32>> {
     let Some(mut dec) = PacketDecoder::new(stream)? else { return Ok(None) };
     let mut rate = if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate };
     let pre_skip = opus_head(&stream.extradata).map_or(0, |h| u64::from(h.pre_skip));
@@ -928,6 +957,8 @@ fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&
         (CodecId::Opus, None) => sink.skip = pre_skip,
         _ => {}
     }
+    // Frames the last packet added.
+    let mut last_packet = 0u64;
     loop {
         let packet = match demux.read_packet() {
             Ok(p) => p,
@@ -940,11 +971,17 @@ fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&
         if packet.stream_index != stream.index {
             continue;
         }
-        if let Some(r) = dec.decode(&packet.data, sink)? {
+        let before = sink.frames;
+        if let Some(r) = dec.decode(&packet, sink)? {
             rate = r;
         }
+        last_packet = sink.frames.saturating_sub(before);
     }
     dec.flush(sink)?;
+    // As FFmpeg does, padding longer than the last packet's output is ignored.
+    if end_trim > 0 && end_trim <= last_packet {
+        sink.drop_back(end_trim);
+    }
     Ok(Some(rate))
 }
 
@@ -958,6 +995,12 @@ enum PacketDecoder {
     },
     Mp3(Box<rusty_mp3::Mp3Decoder>),
     Aac(Box<rusty_aac::AacDecoder>),
+    /// `rff-codec-vorbis` (`rusty_vorbis`): interleaved `f32` frames, and the scratch they are
+    /// read into.
+    Vorbis {
+        dec: Box<dyn rff_codec::Decoder>,
+        buf: Vec<f32>,
+    },
     Opus {
         dec: Box<rusty_opus::OpusDecoder>,
         channels: usize,
@@ -1000,6 +1043,21 @@ impl PacketDecoder {
             }
             CodecId::Mp3 => PacketDecoder::Mp3(Box::default()),
             CodecId::Aac => PacketDecoder::Aac(Box::new(rusty_aac::AacDecoder::with_config_bytes(&stream.extradata).map_err(malformed)?)),
+            CodecId::Vorbis => {
+                let mut codecs = rff_codec::CodecRegistry::new();
+                rff_codec_vorbis::register(&mut codecs);
+                let mut dec = codecs.find_decoder(CodecId::Vorbis).map_err(rff_err)?;
+                // The three setup headers, which the demuxers pack into `extradata`.
+                let params = rff_codec::CodecParams {
+                    codec_id: CodecId::Vorbis,
+                    sample_rate: stream.sample_rate,
+                    channels: stream.channels,
+                    extradata: stream.extradata.clone(),
+                    ..Default::default()
+                };
+                dec.configure(&params).map_err(rff_err)?;
+                PacketDecoder::Vorbis { dec, buf: Vec::new() }
+            }
             CodecId::Opus => {
                 let head = opus_head(&stream.extradata).ok_or_else(|| AudioError::Malformed("Opus track without OpusHead".into()))?;
                 if head.channels == 0 || head.channels > 2 || head.mapping > 1 {
@@ -1015,7 +1073,8 @@ impl PacketDecoder {
     }
 
     /// Decode one packet into `sink`; returns the output rate when the decoder reports one.
-    fn decode(&mut self, data: &[u8], sink: &mut Sink) -> Result<Option<u32>> {
+    fn decode(&mut self, packet: &Packet, sink: &mut Sink) -> Result<Option<u32>> {
+        let data = packet.data.as_slice();
         match self {
             PacketDecoder::Flac { prefix, scratch, chans, scale } => {
                 scratch.clear();
@@ -1047,6 +1106,23 @@ impl PacketDecoder {
                 Err(rusty_aac::Error::Again) => Ok(None),
                 Err(e) => sink.packet_error(e).map(|()| None),
             },
+            PacketDecoder::Vorbis { dec, buf } => {
+                // The packet's end position and end-of-stream flag drive the Ogg end trim.
+                if let Err(e) = dec.send_packet(packet) {
+                    sink.packet_error(format!("Vorbis: {e}"))?;
+                    return Ok(None);
+                }
+                let mut rate = None;
+                while let Ok(frame) = dec.receive_frame() {
+                    let Frame::Audio(a) = frame else { continue };
+                    let Some(bytes) = a.planes.first().filter(|_| a.format == RffSampleFormat::F32) else { continue };
+                    buf.clear();
+                    buf.extend(bytes.as_chunks::<4>().0.iter().map(|&x| f32::from_le_bytes(x)));
+                    sink.interleaved(buf, usize::from(a.channels))?;
+                    rate = Some(a.sample_rate);
+                }
+                Ok(rate)
+            }
             PacketDecoder::Opus { dec, channels, buf, gain } => {
                 match dec.decode(data, OPUS_MAX_FRAME, buf) {
                     Ok(n) => {
@@ -1075,12 +1151,18 @@ impl PacketDecoder {
 // ---------------------------------------------------------------------------------------------
 // Ogg
 
-/// The codec of the first packet of an Ogg file: Opus comes here; Vorbis, FLAC and the rest go to
+/// The codec of the first packet of an Ogg file: Opus and Vorbis come here; FLAC and the rest go to
 /// symphonia.
 fn ogg_codec(b: &[u8]) -> Option<Route> {
     let segments = usize::from(*b.get(26)?);
     let packet = b.get(27 + segments..)?;
-    packet.starts_with(b"OpusHead").then_some(Route::OggOpus)
+    if packet.starts_with(b"OpusHead") {
+        Some(Route::OggOpus)
+    } else if packet.starts_with(b"\x01vorbis") {
+        Some(Route::OggVorbis)
+    } else {
+        None
+    }
 }
 
 /// What the pages of the first logical stream say about its length: the granule position of the
@@ -1105,4 +1187,175 @@ fn ogg_bounds(b: &[u8], headers: usize) -> Option<OggBounds> {
         pos += next;
     }
     audio.then(|| OggBounds { last: last.filter(|&(_, eos)| eos).map(|(g, _)| g) })
+}
+
+/// The length of the run of complete pages at the start of an Ogg file, which is all the Ogg
+/// demuxers read: they stop at the first byte that doesn't start a page, and FFmpeg leaves out a
+/// page cut short by the end of the file. An error when a complete page fails its CRC: FFmpeg and
+/// symphonia skip such pages, the `rff-format-ogg` demuxer doesn't check, so symphonia reads the
+/// file instead.
+fn ogg_checked_len(b: &[u8]) -> Result<usize> {
+    let mut pos = 0usize;
+    while let Some(page) = b.get(pos..).filter(|p| p.starts_with(b"OggS")) {
+        let Some(&segments) = page.get(26) else { break };
+        let Some(lacing) = page.get(27..27 + usize::from(segments)) else { break };
+        let len = 27 + usize::from(segments) + lacing.iter().map(|&l| usize::from(l)).sum::<usize>();
+        let (Some(page), Some(stored)) = (page.get(..len), le_u32(page, 22)) else { break };
+        if ogg_crc(page) != stored {
+            return Err(AudioError::Malformed("Ogg page fails its CRC check".into()));
+        }
+        pos += len;
+    }
+    Ok(pos)
+}
+
+/// The Ogg CRC-32 (polynomial 0x04c11db7, not reflected) of a page, its CRC field counted as zero.
+fn ogg_crc(page: &[u8]) -> u32 {
+    let step = |crc: u32, &x: &u8| (crc << 8) ^ OGG_CRC_TABLE[usize::from((crc >> 24) as u8 ^ x)];
+    let head = page.get(..22).unwrap_or_default().iter().fold(0, step);
+    let zeroed = [0u8; 4].iter().fold(head, step);
+    page.get(26..).unwrap_or_default().iter().fold(zeroed, step)
+}
+
+const OGG_CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut r = (i as u32) << 24;
+        let mut k = 0;
+        while k < 8 {
+            r = if r & 0x8000_0000 != 0 { (r << 1) ^ 0x04c1_1db7 } else { r << 1 };
+            k += 1;
+        }
+        table[i] = r;
+        i += 1;
+    }
+    table
+};
+
+// ---------------------------------------------------------------------------------------------
+// Matroska
+
+/// The `DiscardPadding` (in nanoseconds) of the last block of a Matroska file's first Vorbis track:
+/// the encoder's padding at the end of the stream, which FFmpeg drops. `None` when there is none.
+fn mkv_vorbis_discard_padding(b: &[u8]) -> Option<i64> {
+    const SEGMENT: u64 = 0x1853_8067;
+    const CLUSTER: u64 = 0x1F43_B675;
+    const TRACKS: u64 = 0x1654_AE6B;
+    const BLOCK_GROUP: u64 = 0xA0;
+    const SIMPLE_BLOCK: u64 = 0xA3;
+    let (id, size, body) = ebml_element(b, 0)?;
+    if id != 0x1A45_DFA3 {
+        return None;
+    }
+    let (id, _, mut pos) = ebml_element(b, body.checked_add(usize::try_from(size).ok()?)?)?;
+    if id != SEGMENT {
+        return None;
+    }
+    let (mut track, mut last) = (None, None);
+    // A flat walk of the segment that steps into clusters (whose size may be unknown), so every
+    // block is seen in file order.
+    while let Some((id, size, body)) = ebml_element(b, pos) {
+        let end = usize::try_from(size).ok().and_then(|n| body.checked_add(n));
+        match id {
+            CLUSTER => {
+                pos = body;
+                continue;
+            }
+            TRACKS => track = track.or_else(|| first_vorbis_track(b, body, end?.min(b.len()))),
+            SIMPLE_BLOCK if track.is_some() && ebml_block_track(b, body) == track => last = Some(0),
+            BLOCK_GROUP if track.is_some() => {
+                let mut block_track = None;
+                let mut padding = 0;
+                for (id, start, end) in ebml_children(b, body, end?.min(b.len())) {
+                    match id {
+                        0xA1 => block_track = ebml_block_track(b, start),
+                        0x75A2 => padding = ebml_int(b.get(start..end)?),
+                        _ => {}
+                    }
+                }
+                if block_track == track {
+                    last = Some(padding);
+                }
+            }
+            _ => {}
+        }
+        pos = end?;
+    }
+    last.filter(|&ns| ns > 0)
+}
+
+/// Nanoseconds to frames at `rate`, rounded to the nearest (FFmpeg's `av_rescale_q`).
+fn ns_to_frames(ns: i64, rate: u32) -> u64 {
+    let frames = (i128::from(ns) * i128::from(rate) + 500_000_000) / 1_000_000_000;
+    u64::try_from(frames).unwrap_or(0)
+}
+
+/// The number of the first `A_VORBIS` track in the `Tracks` body `b[start..end]`.
+fn first_vorbis_track(b: &[u8], start: usize, end: usize) -> Option<u64> {
+    ebml_children(b, start, end).filter(|&(id, ..)| id == 0xAE).find_map(|(_, s, e)| {
+        let (mut number, mut vorbis) = (None, false);
+        for (id, s, e) in ebml_children(b, s, e) {
+            match id {
+                0xD7 => number = b.get(s..e).map(ebml_uint),
+                0x86 => vorbis = b.get(s..e) == Some(b"A_VORBIS"),
+                _ => {}
+            }
+        }
+        number.filter(|_| vorbis)
+    })
+}
+
+/// The track number at the start of a (Simple)Block body.
+fn ebml_block_track(b: &[u8], body: usize) -> Option<u64> {
+    ebml_vint(b, body, false).map(|(v, _)| v)
+}
+
+/// The children of the element body `b[start..end]` with known sizes: (ID, body start, body end).
+fn ebml_children(b: &[u8], start: usize, end: usize) -> impl Iterator<Item = (u64, usize, usize)> + '_ {
+    let mut pos = start;
+    std::iter::from_fn(move || {
+        let (id, size, body) = ebml_element(b, pos).filter(|&(_, _, body)| body <= end)?;
+        let child_end = usize::try_from(size).ok().and_then(|n| body.checked_add(n)).filter(|&e| e <= end)?;
+        pos = child_end;
+        Some((id, body, child_end))
+    })
+}
+
+/// The element at `pos`: its ID, its size (`u64::MAX` when unknown) and where its body starts.
+fn ebml_element(b: &[u8], pos: usize) -> Option<(u64, u64, usize)> {
+    let (id, n) = ebml_vint(b, pos, true)?;
+    let (size, m) = ebml_vint(b, pos + n, false)?;
+    Some((id, size, pos + n + m))
+}
+
+/// A variable-length integer at `pos` and its length; an ID keeps its length marker, a size
+/// doesn't, and a size of all ones (unknown) reads as `u64::MAX`.
+fn ebml_vint(b: &[u8], pos: usize, id: bool) -> Option<(u64, usize)> {
+    let first = *b.get(pos)?;
+    let len = first.leading_zeros() as usize + 1;
+    let bytes = b.get(pos..pos.checked_add(len)?).filter(|_| len <= 8)?;
+    let marker = 1u64 << (7 * len);
+    let raw = bytes.iter().fold(0u64, |v, &x| v << 8 | u64::from(x));
+    if id {
+        return Some((raw, len));
+    }
+    let value = raw & (marker - 1);
+    Some((if value == marker - 1 { u64::MAX } else { value }, len))
+}
+
+/// A big-endian unsigned integer element body.
+fn ebml_uint(b: &[u8]) -> u64 {
+    b.iter().take(8).fold(0u64, |v, &x| v << 8 | u64::from(x))
+}
+
+/// A big-endian signed integer element body.
+fn ebml_int(b: &[u8]) -> i64 {
+    let n = b.len().min(8);
+    if n == 0 {
+        return 0;
+    }
+    let raw = ebml_uint(b.get(..n).unwrap_or_default());
+    let shift = 64 - 8 * n as u32;
+    ((raw << shift) as i64) >> shift
 }
