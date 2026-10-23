@@ -77,7 +77,7 @@ rfd = "0.17"
 rusty_png = "0.3.2"
 # JPEG read and write (Remade With Rust): Motion JPEG movie frames. Its licence carries the IJG
 # terms; see NOTICE.
-rusty_jpeg = "0.4.5"
+rusty_jpeg = "0.4.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
