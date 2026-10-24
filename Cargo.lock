@@ -3248,18 +3248,18 @@ dependencies = [
 
 [[package]]
 name = "rff-codec"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cc664d8172fdce8cc189388cc5aaefc4693023a581f80b9dcfd07498f913a15"
+checksum = "fe8ca1e3f2ca230bf5362fccf6ed8b71115e90c59424c31bc092ec2249188c20"
 dependencies = [
  "rff-core",
 ]
 
 [[package]]
 name = "rff-codec-vorbis"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a2c389dfd7d9c80156257d40a97f1328e0807c0d21eca47d8a23267bb2f003d"
+checksum = "540bbf2a6e153dd923c7e2552b5a6f861093437cdf7c1798a7df72f27a103bd5"
 dependencies = [
  "rff-codec",
  "rff-core",
@@ -3268,27 +3268,27 @@ dependencies = [
 
 [[package]]
 name = "rff-core"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d86a3962c0bb1ecd15ebed1621ae0a22bb7f4f0ed9a8d1d6db955301c6572b8c"
+checksum = "8b7a08d24cb4d86aa847c7cf0249085a7a01e8d2f597e9cc4d7898b535bdd1ac"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "rff-format"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb2575c6a1165df6dc0fbc317bb67e49fda27b93c61357eda8b65ebfd4bfb30c"
+checksum = "17dc13d2aa5c0213be3fa6f3009c6dfad6b76b3543aa639c04bf53cf8f290108"
 dependencies = [
  "rff-core",
 ]
 
 [[package]]
 name = "rff-format-mkv"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4100a8ab8e0c47ad4086b4896bfe5a1130286f43b0bd819522efdfd8eff94c3f"
+checksum = "b937cb01eb5edc206734f329306c9699689046b9f99f06672774ef4353c006c4"
 dependencies = [
  "rff-core",
  "rff-format",
@@ -3297,9 +3297,9 @@ dependencies = [
 
 [[package]]
 name = "rff-format-mp4"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31e5b4e2ed5ff7b86accf88d2e6f01841e0109813c5401b305446c60eb4af4e9"
+checksum = "b81e35084159456f4bde146e51ec2c3028e8a360b525848e20043601eedcde78"
 dependencies = [
  "rff-core",
  "rff-format",
@@ -3307,9 +3307,9 @@ dependencies = [
 
 [[package]]
 name = "rff-format-ogg"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ea076b336618f62a648b973643a0c7a66df2603da86ef233cb79138ab03c4fd"
+checksum = "33a984add31959888b6407a6a1dc619e610f20adffddb343f6578f9386606cd3"
 dependencies = [
  "rff-core",
  "rff-format",
@@ -3317,9 +3317,9 @@ dependencies = [
 
 [[package]]
 name = "rff-subtitle"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "143a02a0e0a6a26b67ba8a465ae34636568e24f85af64bca1820079a28a80c78"
+checksum = "0d809c1ea5b68c4150af100c77bcdd6cf1b361d5cae62e2c49abfc020d1e0227"
 
 [[package]]
 name = "rustc-hash"

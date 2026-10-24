@@ -168,12 +168,18 @@ fn an_ogg_vorbis_page_cut_short_is_left_out() {
 }
 
 #[test]
-fn an_ogg_vorbis_page_failing_its_crc_still_opens() {
+fn an_ogg_vorbis_page_failing_its_crc_is_dropped_without_a_burst() {
     let (_, mut file, starts, _) = ogg_vorbis(44_100, 0);
-    // Damage a page's audio: its CRC no longer matches, and the file goes to symphonia.
+    let peak = |b: &AudioBuffer| b.channels.iter().flatten().fold(0f32, |m, x| m.max(x.abs()));
+    let (_, clean) = decode(&file, Some("ogg")).unwrap();
+    // Damage a page's audio: its CRC no longer matches, and rff-format-ogg drops the page (and so
+    // its one packet) and reads on from the next page, as FFmpeg does.
     let at = starts[starts.len() / 2] + 40;
     file[at] ^= 0x5A;
     let (info, buf) = decode(&file, Some("ogg")).unwrap();
     assert_eq!((info.channels, buf.num_channels()), (2, 2));
     assert!(buf.frames() > 30_000, "{}", buf.frames());
+    // The damaged bytes are never decoded as audio. The dropped packet leaves a seam where two
+    // windowed blocks overlap without their partners, at most twice the tone's peak.
+    assert!(peak(&buf) < 2.0 * peak(&clean), "{} vs {}", peak(&buf), peak(&clean));
 }
