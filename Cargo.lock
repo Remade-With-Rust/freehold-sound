@@ -3462,9 +3462,9 @@ dependencies = [
 
 [[package]]
 name = "rusty_flac"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "402d9f234b96d41e863fcf63eea4385be52ec7ee61cd68a4c615cc6a9cc6f3df"
+checksum = "c92a2a83d47ba867b3b0130da88604aed5e30cad981e2c040c5b37208e796803"
 
 [[package]]
 name = "rusty_jpeg"

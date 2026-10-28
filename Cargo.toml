@@ -47,7 +47,7 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "fla
 # Remade With Rust audio decoders (crates/audio-io/src/house.rs): FLAC, MP3 (Layer III), AAC,
 # Opus, Vorbis (rusty_vorbis, through rff-codec-vorbis), IMA ADPCM, and the MP4 / Matroska / Ogg
 # demuxers. The rff-* crates move together (0.4.0 added `Packet::discard_padding`).
-rusty_flac = "0.2.1"
+rusty_flac = "0.2.2"
 rusty_mp3 = "1.0.5"
 rusty_aac = "2.0"
 rusty-opus = "1.0.2"
