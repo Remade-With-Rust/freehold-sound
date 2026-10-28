@@ -13,7 +13,7 @@ repository = "https://github.com/storytold/soundcraft"
 [workspace.dependencies]
 # Remade With Rust: pure-Rust allocator (a double free aborts instead of handing one block to
 # two owners). Each program declares it once, in apps/*/src/main.rs; libraries never do.
-rusty_alloc-api = "2.2"
+rusty_alloc-api = "2.2.7"
 # internal
 soundcraft-time = { path = "crates/time" }
 soundcraft-audio-io = { path = "crates/audio-io" }
@@ -77,7 +77,7 @@ rfd = "0.17"
 rusty_png = "0.3.2"
 # JPEG read and write (Remade With Rust): Motion JPEG movie frames. Its licence carries the IJG
 # terms; see NOTICE.
-rusty_jpeg = "0.4.6"
+rusty_jpeg = "0.4.7"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
