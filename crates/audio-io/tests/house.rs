@@ -45,17 +45,16 @@ fn mp3_decodes_every_audio_frame() {
     enc.push_pcm_f32(&pcm, 2, rate).unwrap();
     enc.finish();
     let mut file = Vec::new();
-    let mut packets = 0u64;
     while let Ok(p) = enc.next_packet() {
         file.extend_from_slice(&p);
-        packets += 1;
     }
     let (info, buf) = decode(&file, Some("mp3")).unwrap();
     assert_eq!((info.format, info.sample_format, info.sample_rate, buf.num_channels()), (FileFormat::Mp3, SampleFormat::Compressed, rate, 2));
-    // The encoder's first packet is its Info frame, which is a tag, not audio. Without a LAME
-    // delay, nothing else is trimmed.
+    // The encoder's first packet is a LAME-style Info tag, not audio, carrying the encoder delay
+    // and end padding (rusty_mp3 1.0.5); the gapless trims give back exactly the input's frames,
+    // as FFmpeg does.
     assert_eq!(&file[36..40], b"Info");
-    assert_eq!(buf.frames() as u64, (packets - 1) * 1152);
+    assert_eq!(buf.frames(), n);
     assert!(buf.channels[0].iter().any(|&x| x.abs() > 0.3));
 }
 
