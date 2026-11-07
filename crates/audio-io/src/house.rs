@@ -3,7 +3,7 @@
 //! * FLAC: `rusty_flac`;
 //! * MP3 (MPEG-1/2/2.5 Layer III): `rusty_mp3`;
 //! * AAC in ADTS, MP4/M4A and Matroska: `rusty_aac` (MP4 demuxed by `rff-format-mp4`);
-//! * Opus in Ogg and Matroska/WebM: `rusty-opus` (symphonia 0.5 has no Opus decoder);
+//! * Opus in Ogg and Matroska/WebM: `rusty-opus` (symphonia has no Opus decoder);
 //! * Vorbis in Ogg and Matroska/WebM: `rusty_vorbis`, through `rff-codec-vorbis`, which outputs
 //!   what FFmpeg's decoder does: `f32`, more than two channels in WAV order, and an Ogg stream
 //!   trimmed to its final granule position;
