@@ -315,7 +315,7 @@ fn musicxml_budgeted(parts: &[Part], setup: &ScoreSetup, budget: usize) -> Resul
     if !setup.composer.is_empty() {
         let _ = writeln!(x, "    <creator type=\"composer\">{}</creator>", xml_escape(&setup.composer));
     }
-    x.push_str("    <encoding><software>SoundCraft</software></encoding>\n  </identification>\n  <part-list>\n");
+    x.push_str("    <encoding><software>Freehold Sound</software></encoding>\n  </identification>\n  <part-list>\n");
     for (i, p) in parts.iter().enumerate() {
         let _ = writeln!(x, "    <score-part id=\"P{}\"><part-name>{}</part-name></score-part>", i + 1, xml_escape(&p.name));
     }

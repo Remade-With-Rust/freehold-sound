@@ -16,9 +16,9 @@ use clap::{Command, CommandFactory, FromArgMatches, Parser};
 use soundcraft_automation::ControlTarget;
 use soundcraft_automation::args::{ControlServerArgs, blank_env_is_unset, name_env_vars};
 
-/// Opens SoundCraft with the given files
+/// Opens Freehold Sound with the given files
 #[derive(Parser)]
-#[command(name = "soundcraft", version = soundcraft_automation::args::long_version(), after_help = crate::env::help())]
+#[command(name = "freehold-sound", version = soundcraft_automation::args::long_version(), after_help = crate::env::help())]
 pub(crate) struct LaunchArgs {
     /// Sessions, audio and MIDI files to open. Put `--` before a name that starts with `-`
     pub(crate) files: Vec<PathBuf>,
@@ -53,7 +53,7 @@ pub(crate) fn parse(mut cmd: Command, args: impl IntoIterator<Item = OsString>) 
             !(options && a.to_str().is_some_and(|s| s.starts_with("-psn_")))
         })
         .collect();
-    let argv = std::iter::once(OsString::from("soundcraft")).chain(args.iter().cloned());
+    let argv = std::iter::once(OsString::from("freehold-sound")).chain(args.iter().cloned());
     let matches = cmd.try_get_matches_from_mut(argv).map_err(|e| name_env_vars(e, &cmd, &args))?;
     let mut launch = LaunchArgs::from_arg_matches(&matches)?;
     launch.control_port = control_port(launch.control.control.take(), matches.value_source("control")).map_err(|e| e.into_clap(&mut cmd))?;
@@ -134,7 +134,7 @@ mod tests {
         for flag in ["--version", "-V"] {
             let e = parse_args(&[flag, "--control"]).err().unwrap();
             assert_eq!((e.kind(), e.exit_code()), (ErrorKind::DisplayVersion, 0));
-            assert_eq!(e.to_string(), format!("soundcraft {}\n", soundcraft_automation::args::long_version()));
+            assert_eq!(e.to_string(), format!("freehold-sound {}\n", soundcraft_automation::args::long_version()));
         }
         let e = parse_args(&["-h", "--bogus"]).err().unwrap();
         assert_eq!((e.kind(), e.exit_code()), (ErrorKind::DisplayHelp, 0));
@@ -161,7 +161,7 @@ mod tests {
             remote.starts_with("error: invalid value '10.0.0.5:7979' for '--control <PORT>'\n\n  tip: the control server listens on 127.0.0.1 only"),
             "{remote}"
         );
-        assert!(remote.contains("\nUsage: soundcraft "), "{remote}");
+        assert!(remote.contains("\nUsage: freehold-sound "), "{remote}");
         assert!(usage_error(&["--control", "::1:7979"]).contains("invalid value '::1:7979' for '--control <PORT>'"));
     }
 

@@ -118,7 +118,11 @@ fn plugin_search(ui: &mut Ui, search: &MenuSearch, instruments: bool) -> Option<
     let mut built_in: Vec<&soundcraft_dsp::PluginInfo> =
         soundcraft_dsp::plugins().iter().copied().filter(|p| p.is_instrument == instruments && search.matches(p.name)).collect();
     built_in.sort_by_cached_key(|p| p.name.to_lowercase());
-    let (clap, vst3) = (soundcraft_clap_host::cached(), soundcraft_vst3_host::cached());
+    let (clap, vst3) = if soundcraft_dsp::hosting::allowed() {
+        (soundcraft_clap_host::cached(), soundcraft_vst3_host::cached())
+    } else {
+        (Some(Vec::new()), Some(Vec::new()))
+    };
     let mut hosted: Vec<(MenuPlugin, &str)> = Vec::new();
     for d in clap.iter().flatten().filter(|d| d.is_instrument == instruments) {
         hosted.push((MenuPlugin { id: d.id.clone(), name: d.name.clone(), vendor: d.vendor.clone() }, "CLAP"));
@@ -255,6 +259,10 @@ struct MenuPlugin {
 /// The CLAP, VST3 and (on macOS) Audio Units submenus, of effects or of instruments; returns the
 /// id picked. Each format is scanned the first time its submenu opens, then cached by its host.
 fn hosted_menus(ui: &mut Ui, instruments: bool) -> Option<String> {
+    if !soundcraft_dsp::hosting::allowed() {
+        ui.weak("Third-party plugins are off. Turn them on in Setup > Preferences > Processing.");
+        return None;
+    }
     let mut picked = None;
     ui.menu_button("CLAP", |ui| {
         let list = soundcraft_clap_host::scan().into_iter().filter(|d| d.is_instrument == instruments);

@@ -255,7 +255,7 @@ fn same_named_clips_export_as_separate_files() {
 #[test]
 fn exports_the_selected_clips_and_refuses_an_empty_selection() {
     let mut e = crate::demo::demo_engine();
-    let dir = std::env::temp_dir().join(format!("soundcraft-clips-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("freehold-sound-clips-{}", std::process::id()));
     let p = json!({"dir": dir.to_string_lossy()});
     e.execute("edit.select_none", &json!({})).unwrap();
     assert!(e.execute("file.export_clips", &p).is_err());

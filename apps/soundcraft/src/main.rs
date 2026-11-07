@@ -88,13 +88,13 @@ impl eframe::App for App {
         // title carries them; elsewhere the egui menu bar already does.
         let title = if self.0.native_menu_bar {
             format!(
-                "{}{} — SoundCraft — {}",
+                "{}{} — Freehold Sound — {}",
                 self.0.engine.session().name,
                 if self.0.engine.is_dirty() { " *" } else { "" },
                 if self.0.ui.window == soundcraft_ui_egui::MainWindow::Edit { "Edit" } else { "Mix" }
             )
         } else {
-            format!("{} — SoundCraft", self.0.engine.session().name)
+            format!("{} — Freehold Sound", self.0.engine.session().name)
         };
         set_title(ctx, title);
     }
@@ -154,7 +154,7 @@ fn services() -> Services {
         pick_open: Some(Box::new(|purpose: &str, _exts: &[&str]| {
             let d = rfd::FileDialog::new();
             let d = match purpose {
-                "session.open" => d.add_filter("SoundCraft Session", &["scraft"]),
+                "session.open" => d.add_filter("Freehold Sound Session", &["scraft"]),
                 "file.import_midi" => d.add_filter("MIDI", &["mid", "midi", "smf"]),
                 _ => d.add_filter("Audio", &FileFormat::readable_extensions()),
             };
@@ -163,7 +163,7 @@ fn services() -> Services {
         pick_save: Some(Box::new(|purpose: &str, path: &std::path::Path| {
             let mut d = match purpose {
                 "file.bounce_mix" => rfd::FileDialog::new().add_filter("Audio", &FileFormat::writable_extensions()),
-                _ => rfd::FileDialog::new().add_filter("SoundCraft Session", &["scraft"]),
+                _ => rfd::FileDialog::new().add_filter("Freehold Sound Session", &["scraft"]),
             };
             if let Some(dir) = path.parent().filter(|dir| dir.is_dir()) {
                 d = d.set_directory(dir);
@@ -189,6 +189,7 @@ fn app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
+    soundcraft_dsp::hosting::start_with_plugins_off();
     // Windows: the update helper is a copy of this program started with `--finish-update`.
     #[cfg(windows)]
     if let Some(result) = craft_update::self_update::finish(&soundcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -202,9 +203,12 @@ fn main() -> eframe::Result {
     // After the arguments and the logger: reading resolves the settings folder, which creates it,
     // and a malformed switch is logged.
     let env = Env::read();
+    if let (true, Some(dir)) = (env.prefs_enabled(), env.config_dir.as_ref()) {
+        soundcraft_dsp::hosting::remember_choice_in(dir.join("third-party-plugins"));
+    }
     let (demo, no_audio, control_port) = (launch.demo, launch.no_audio, launch.control_port);
     let files = launch.files;
-    log::info!("SoundCraft {}", soundcraft_automation::args::long_version());
+    log::info!("Freehold Sound {}", soundcraft_automation::args::long_version());
     // The log file lives in the settings directory; opened after the arguments, so `--version`
     // leaves no file behind. Records logged until now are written to it first. Runs without
     // preferences (agents' test runs) log to standard error only, so they don't rotate away the
@@ -227,12 +231,12 @@ fn main() -> eframe::Result {
     let prefs = load_prefs(&env).unwrap_or_default();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("SoundCraft")
+            .with_title("Freehold Sound")
             .with_inner_size(sane_window_size(prefs.window_size))
             .with_maximized(prefs.window_maximized)
             .with_min_inner_size([960.0, 600.0])
             .with_drag_and_drop(true)
-            .with_app_id("ai.storyteller.soundcraft"),
+            .with_app_id("network.mata.freehold.sound"),
         ..Default::default()
     };
     if let Some(icon) = app_icon() {
@@ -252,7 +256,7 @@ fn main() -> eframe::Result {
         }));
     }
     eframe::run_native(
-        "SoundCraft",
+        "Freehold Sound",
         options,
         Box::new(move |cc| {
             let player =
@@ -312,8 +316,21 @@ mod tests {
             out.textures_delta.clear();
             out.viewport_output.values().flat_map(|v| &v.commands).filter(|c| matches!(c, egui::ViewportCommand::Title(_))).count()
         };
-        assert_eq!(titles("Song — SoundCraft"), 1);
-        assert_eq!(titles("Song — SoundCraft"), 0);
-        assert_eq!(titles("Song * — SoundCraft"), 1);
+        assert_eq!(titles("Song — Freehold Sound"), 1);
+        assert_eq!(titles("Song — Freehold Sound"), 0);
+        assert_eq!(titles("Song * — Freehold Sound"), 1);
+    }
+}
+
+
+#[cfg(test)]
+mod freehold_tests {
+    /// The app can't be started in a test, so at least its first line can't go quietly.
+    #[test]
+    fn the_app_turns_plugins_off_before_anything_else() {
+        let source = include_str!("main.rs");
+        let main = source.find(concat!("fn main() -> ", "eframe::Result {")).expect("main");
+        let off = source.find(concat!("hosting::start_with_", "plugins_off();")).expect("the line that turns plugins off");
+        assert!(off > main && off - main < 80, "first thing in main");
     }
 }
