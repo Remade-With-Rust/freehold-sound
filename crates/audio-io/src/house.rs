@@ -51,6 +51,15 @@ pub(crate) enum Route {
     ImaWav,
 }
 
+impl Route {
+    /// Chosen only because the bytes look like a frame header. Junk can look like one too, so a
+    /// file routed this way that gives no audio goes to symphonia, which looks further for a format
+    /// marker (a false sync in front of a FLAC stream, for example).
+    pub(crate) fn found_by_sync(self) -> bool {
+        matches!(self, Route::Mp3(_) | Route::Adts(_))
+    }
+}
+
 /// Which house reader handles `b`, or `None` for symphonia.
 pub(crate) fn route(b: &[u8]) -> Option<Route> {
     let at = crate::id3v2_len(b).filter(|&n| n < b.len()).unwrap_or(0);

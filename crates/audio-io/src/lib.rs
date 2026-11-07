@@ -308,8 +308,10 @@ fn retry_with_symphonia(e: &AudioError) -> bool {
 /// [`probe`] for the files the native WAV/AIFF readers don't take: the Remade With Rust decoders
 /// for the formats they cover (`house`), symphonia for the rest.
 fn codec_probe(bytes: &[u8], format: FileFormat) -> Result<AudioInfo> {
-    match house::route(bytes).and_then(|r| house::probe(bytes, r, format)) {
+    let route = house::route(bytes);
+    match route.and_then(|r| house::probe(bytes, r, format)) {
         Some(Err(e)) if retry_with_symphonia(&e) => symph::probe(bytes, format),
+        Some(Ok(info)) if info.frames == 0 && route.is_some_and(house::Route::found_by_sync) => symph::probe(bytes, format).or(Ok(info)),
         Some(r) => r,
         None => symph::probe(bytes, format),
     }
@@ -317,8 +319,12 @@ fn codec_probe(bytes: &[u8], format: FileFormat) -> Result<AudioInfo> {
 
 /// [`decode`] for the files the native WAV/AIFF readers don't take (see [`codec_probe`]).
 fn codec_decode(bytes: &[u8], format: FileFormat) -> Result<(AudioInfo, AudioBuffer)> {
-    match house::route(bytes).and_then(|r| house::decode(bytes, r, format)) {
+    let route = house::route(bytes);
+    match route.and_then(|r| house::decode(bytes, r, format)) {
         Some(Err(e)) if retry_with_symphonia(&e) => symph::decode(bytes, format),
+        Some(Ok((info, buf))) if buf.frames() == 0 && route.is_some_and(house::Route::found_by_sync) => {
+            symph::decode(bytes, format).or(Ok((info, buf)))
+        }
         Some(r) => r,
         None => symph::decode(bytes, format),
     }
