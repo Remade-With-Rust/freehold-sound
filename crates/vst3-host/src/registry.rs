@@ -74,6 +74,11 @@ pub fn scan_paths(dirs: &[PathBuf]) -> Vec<Vst3Descriptor> {
 }
 
 fn ensure_scanned(r: &mut Registry) -> &Vec<Vst3Descriptor> {
+    static OFF: Vec<Vst3Descriptor> = Vec::new();
+    if !soundcraft_dsp::hosting::allowed() {
+        r.scanned = None;
+        return &OFF;
+    }
     if r.scanned.is_none() {
         let mut dirs = paths::default_search_paths();
         dirs.extend(r.extra_dirs.iter().cloned());
@@ -102,6 +107,9 @@ pub fn add_search_dir(dir: &Path) -> usize {
     let mut r = registry().lock().unwrap_or_else(PoisonError::into_inner);
     if !r.extra_dirs.iter().any(|d| d == dir) {
         r.extra_dirs.push(dir.to_path_buf());
+    }
+    if !soundcraft_dsp::hosting::allowed() {
+        return 0;
     }
     let found = scan_paths(&[dir.to_path_buf()]);
     let n = found.len();

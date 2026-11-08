@@ -19,7 +19,7 @@ fn invoke(dir: &Path, args: &[&str]) -> Invoke {
 }
 
 fn invoke_env(dir: &Path, args: &[&str], control_port: Option<&str>) -> Invoke {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soundcraft-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_freehold-sound-cli"));
     cmd.env("SOUNDCRAFT_NO_PREFS", "1").env_remove("SOUNDCRAFT_CONTROL_PORT");
     if let Some(port) = control_port {
         cmd.env("SOUNDCRAFT_CONTROL_PORT", port);
@@ -84,7 +84,7 @@ fn not_found() -> std::io::Error {
 #[track_caller]
 fn assert_refused(got: &Invoke, port: u16) {
     assert_eq!((got.code, got.stdout.as_str()), (1, ""));
-    let prefix = format!("error: cannot reach SoundCraft at 127.0.0.1:{port}: ");
+    let prefix = format!("error: cannot reach Freehold Sound at 127.0.0.1:{port}: ");
     assert!(got.stderr.starts_with(&prefix) && got.stderr.contains(" (os error ") && got.stderr.ends_with(")\n"), "{}", got.stderr);
 }
 
@@ -95,12 +95,12 @@ fn assert_refused(got: &Invoke, port: u16) {
 #[test]
 fn logged_warnings_reach_standard_error() {
     let dir = sandbox("log");
-    let first = invoke(&dir, &["run", "--save", "s.scraft"]);
+    let first = invoke(&dir, &["run", "--save", "s.free-sound"]);
     assert_eq!(first.code, 0, "{}", first.stderr);
     // A file where the backups folder should go: the next save that changes the session can't
     // back the old one up.
     std::fs::write(dir.join("Backups"), b"not a folder").unwrap();
-    let again = invoke(&dir, &["run", "--in", "s.scraft", "--cmd", r#"track.new={"count":1}"#, "--save", "s.scraft", "--in-place"]);
+    let again = invoke(&dir, &["run", "--in", "s.free-sound", "--cmd", r#"track.new={"count":1}"#, "--save", "s.free-sound", "--in-place"]);
     assert_eq!(again.code, 0, "{}", again.stderr);
     assert!(again.stderr.contains("warning: no backup of"), "{}", again.stderr);
     assert!(!again.stdout.contains("no backup"), "results only on standard output: {}", again.stdout);
@@ -113,11 +113,11 @@ fn logged_warnings_reach_standard_error() {
 fn unknown_flags_stop_the_work_before_it_starts() {
     let dir = sandbox("unknown-flag-reject");
     assert_usage_error(&invoke(&dir, &["convert", "in.wav", "out.wav", "--bogus"]), "unexpected argument '--bogus' found");
-    assert_usage_error(&invoke(&dir, &["run", "--bogus", "--save", "s.scraft"]), "unexpected argument '--bogus' found");
+    assert_usage_error(&invoke(&dir, &["run", "--bogus", "--save", "s.free-sound"]), "unexpected argument '--bogus' found");
     assert_usage_error(&invoke(&dir, &["script", "s.txt", "--bogus"]), "unexpected argument '--bogus' found");
     // A single-dash word is a flag too.
     assert_usage_error(&invoke(&dir, &["convert", "in.wav", "out.wav", "-x"]), "unexpected argument '-x' found");
-    assert!(!dir.join("out.wav").exists() && !dir.join("s.scraft").exists());
+    assert!(!dir.join("out.wav").exists() && !dir.join("s.free-sound").exists());
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn repeated_flags_are_usage_errors_in_either_spelling() {
         &["convert", "in.wav", "a.wav", "--rate=22050", "--rate", "44100"],
         &["convert", "in.wav", "a.wav", "--bit-depth", "16", "--bit-depth", "24"],
         &["convert", "in.wav", "a.wav", "--normalize", "--normalize"],
-        &["run", "--save", "a.scraft", "--save", "b.scraft"],
+        &["run", "--save", "a.free-sound", "--save", "b.free-sound"],
         &["run", "--demo", "--demo"],
         &["run", "--demo", "--sample"],
         &["script", "s.txt", "--keep-going", "--keep-going"],
@@ -179,7 +179,7 @@ fn repeated_flags_are_usage_errors_in_either_spelling() {
         assert_usage_error(&got, "the argument '--");
         assert_eq!(got.code, 2, "{args:?}");
     }
-    assert!(!dir.join("a.wav").exists() && !dir.join("a.scraft").exists());
+    assert!(!dir.join("a.wav").exists() && !dir.join("a.free-sound").exists());
 }
 
 #[test]
@@ -195,13 +195,13 @@ fn run_value_flags_take_a_separate_or_inline_value() {
     let tracks = "track.new: {\"tracks\":[1]}\n";
     assert_eq!(invoke(&dir, &["run", "--cmd", "track.new"]).stdout, tracks);
     assert_eq!(invoke(&dir, &["run", "--cmd=track.new"]).stdout, tracks);
-    let save = invoke(&dir, &["run", "--save", "s1.scraft"]);
-    assert_eq!((save.code, save.stdout.as_str()), (0, "{\"audio_files_written\":0,\"path\":\"s1.scraft\"}\n"));
-    let save = invoke(&dir, &["run", "--save=s2.scraft"]);
-    assert_eq!((save.code, save.stdout.as_str()), (0, "{\"audio_files_written\":0,\"path\":\"s2.scraft\"}\n"));
-    assert!(dir.join("s1.scraft").exists() && dir.join("s2.scraft").exists());
+    let save = invoke(&dir, &["run", "--save", "s1.free-sound"]);
+    assert_eq!((save.code, save.stdout.as_str()), (0, "{\"audio_files_written\":0,\"path\":\"s1.free-sound\"}\n"));
+    let save = invoke(&dir, &["run", "--save=s2.free-sound"]);
+    assert_eq!((save.code, save.stdout.as_str()), (0, "{\"audio_files_written\":0,\"path\":\"s2.free-sound\"}\n"));
+    assert!(dir.join("s1.free-sound").exists() && dir.join("s2.free-sound").exists());
     // --in in both spellings loads the saved session.
-    for args in [["run", "--in", "s1.scraft", "--inspect"], ["run", "--in=s1.scraft", "--inspect", ""]] {
+    for args in [["run", "--in", "s1.free-sound", "--inspect"], ["run", "--in=s1.free-sound", "--inspect", ""]] {
         let args: Vec<&str> = args.into_iter().filter(|a| !a.is_empty()).collect();
         let got = invoke(&dir, &args);
         assert_eq!(got.code, 0, "{args:?}: {}", got.stderr);
@@ -243,13 +243,13 @@ fn script_runs_lines_and_takes_options_before_or_after_the_file() {
     let dir = sandbox("script");
     let got = invoke(&dir, &["script", "s.txt"]);
     assert_eq!((got.code, got.stdout.as_str(), got.stderr.as_str()), (0, "track.new: {\"tracks\":[1]}\n", ""));
-    let got = invoke(&dir, &["script", "s.txt", "--save", "sv.scraft"]);
-    assert_eq!(got.stdout, "track.new: {\"tracks\":[1]}\n{\"audio_files_written\":0,\"path\":\"sv.scraft\"}\n");
-    assert!(dir.join("sv.scraft").exists());
+    let got = invoke(&dir, &["script", "s.txt", "--save", "sv.free-sound"]);
+    assert_eq!(got.stdout, "track.new: {\"tracks\":[1]}\n{\"audio_files_written\":0,\"path\":\"sv.free-sound\"}\n");
+    assert!(dir.join("sv.free-sound").exists());
     assert_eq!(invoke(&dir, &["script", "s.txt", "--keep-going"]).stdout, "track.new: {\"tracks\":[1]}\n");
     assert_eq!(invoke(&dir, &["script", "--keep-going", "s.txt"]).stdout, "track.new: {\"tracks\":[1]}\n");
     assert_fails(&invoke(&dir, &["script", "nope.txt"]), &format!("nope.txt: {}", not_found()));
-    assert_fails(&invoke(&dir, &["script", "s.txt", "--in=nope.scraft"]), &format!("nope.scraft: {}", not_found()));
+    assert_fails(&invoke(&dir, &["script", "s.txt", "--in=nope.free-sound"]), &format!("nope.free-sound: {}", not_found()));
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn parity_writes_a_report_with_write_in_both_spellings() {
 /// `in.wav`, `s.txt` and a saved session `s.scraft`.
 fn sandbox_with_session(tag: &str) -> PathBuf {
     let dir = sandbox(tag);
-    assert_eq!(invoke(&dir, &["run", "--save", "s.scraft"]).code, 0);
+    assert_eq!(invoke(&dir, &["run", "--save", "s.free-sound"]).code, 0);
     dir
 }
 
@@ -335,7 +335,7 @@ fn an_output_that_is_an_input_is_refused_before_any_work() {
     let dir = sandbox_with_session("out-is-in");
     std::fs::hard_link(dir.join("in.wav"), dir.join("hard.wav")).unwrap();
     let (wav, session, script) =
-        (std::fs::read(dir.join("in.wav")).unwrap(), std::fs::read(dir.join("s.scraft")).unwrap(), std::fs::read(dir.join("s.txt")).unwrap());
+        (std::fs::read(dir.join("in.wav")).unwrap(), std::fs::read(dir.join("s.free-sound")).unwrap(), std::fs::read(dir.join("s.txt")).unwrap());
     let in_wav = dir.join("in.wav");
     let absolute = in_wav.to_str().unwrap();
     for out in ["in.wav", "./in.wav", "../{}/in.wav", absolute, "hard.wav"] {
@@ -345,31 +345,31 @@ fn an_output_that_is_an_input_is_refused_before_any_work() {
     }
     // Nothing ran: no --cmd result, no bounce, no save.
     let refused: &[(&[&str], &str)] = &[
-        (&["run", "--in", "s.scraft", "--cmd", "track.new", "--save", "s.scraft"], "--save s.scraft is the --in session"),
-        (&["run", "--in=./s.scraft", "--cmd", "track.new", "--bounce", "s.scraft"], "--bounce s.scraft is the --in session"),
+        (&["run", "--in", "s.free-sound", "--cmd", "track.new", "--save", "s.free-sound"], "--save s.free-sound is the --in session"),
+        (&["run", "--in=./s.free-sound", "--cmd", "track.new", "--bounce", "s.free-sound"], "--bounce s.free-sound is the --in session"),
         // --in-place lets only --save replace the session.
         (
-            &["run", "--in", "s.scraft", "--in-place", "--cmd", "track.new", "--bounce", "./s.scraft"],
-            "--bounce ./s.scraft is the --in session, which it would replace with audio: choose another file",
+            &["run", "--in", "s.free-sound", "--in-place", "--cmd", "track.new", "--bounce", "./s.free-sound"],
+            "--bounce ./s.free-sound is the --in session, which it would replace with audio: choose another file",
         ),
-        (&["script", "s.txt", "--in", "s.scraft", "--in-place", "--bounce", "s.scraft"], "--bounce s.scraft is the --in session"),
-        (&["script", "s.txt", "--in", "s.scraft", "--save", "./s.scraft"], "--save ./s.scraft is the --in session"),
+        (&["script", "s.txt", "--in", "s.free-sound", "--in-place", "--bounce", "s.free-sound"], "--bounce s.free-sound is the --in session"),
+        (&["script", "s.txt", "--in", "s.free-sound", "--save", "./s.free-sound"], "--save ./s.free-sound is the --in session"),
         (&["script", "s.txt", "--save", "./s.txt"], "--save ./s.txt is the script file, which it would replace: choose another file"),
-        (&["script", "s.txt", "--in", "s.scraft", "--in-place", "--bounce", "s.txt"], "--bounce s.txt is the script file"),
+        (&["script", "s.txt", "--in", "s.free-sound", "--in-place", "--bounce", "s.txt"], "--bounce s.txt is the script file"),
         (&["run", "--demo", "--cmd", "track.new", "--bounce", "b.wav", "--save", "./b.wav"], "--bounce and --save both name ./b.wav"),
     ];
     for (args, message) in refused {
         let got = invoke(&dir, args);
         assert_usage_error(&got, message);
-        assert!(got.stderr.contains("\nUsage: soundcraft-cli "), "{}", got.stderr);
+        assert!(got.stderr.contains("\nUsage: freehold-sound-cli "), "{}", got.stderr);
     }
     assert_eq!(std::fs::read(dir.join("in.wav")).unwrap(), wav);
-    assert_eq!(std::fs::read(dir.join("s.scraft")).unwrap(), session);
+    assert_eq!(std::fs::read(dir.join("s.free-sound")).unwrap(), session);
     assert_eq!(std::fs::read(dir.join("s.txt")).unwrap(), script);
     assert!(!dir.join("b.wav").exists());
     assert_usage_error(
-        &invoke(&dir, &["run", "--in-place", "--save", "s.scraft"]),
-        "the following required arguments were not provided:\n  --in <S.scraft>",
+        &invoke(&dir, &["run", "--in-place", "--save", "s.free-sound"]),
+        "the following required arguments were not provided:\n  --in <S.free-sound>",
     );
 }
 
@@ -380,7 +380,7 @@ fn an_output_linked_to_the_input_is_refused() {
     std::os::unix::fs::symlink("in.wav", dir.join("link.wav")).unwrap();
     std::os::unix::fs::symlink(".", dir.join("here")).unwrap();
     assert_usage_error(&invoke(&dir, &["convert", "in.wav", "link.wav"]), "<OUT> link.wav is the <IN> file");
-    assert_usage_error(&invoke(&dir, &["run", "--in", "s.scraft", "--save", "here/s.scraft"]), "--save here/s.scraft is the --in session");
+    assert_usage_error(&invoke(&dir, &["run", "--in", "s.free-sound", "--save", "here/s.free-sound"]), "--save here/s.free-sound is the --in session");
     // Two outputs that don't exist yet, one through a linked folder.
     assert_usage_error(&invoke(&dir, &["run", "--bounce", "here/b.wav", "--save", "b.wav"]), "--bounce and --save both name b.wav");
     assert_eq!(rate_of(&dir, "in.wav"), 48_000);
@@ -392,10 +392,10 @@ fn in_place_replaces_the_input_and_other_files_are_still_replaced() {
     let got = invoke(&dir, &["convert", "in.wav", "./in.wav", "--rate", "44100", "--in-place"]);
     assert_eq!(got.code, 0, "{}", got.stderr);
     assert_eq!(rate_of(&dir, "in.wav"), 44_100);
-    let got = invoke(&dir, &["run", "--in", "s.scraft", "--cmd", "track.new", "--save", "s.scraft", "--in-place"]);
-    assert_eq!(got.stdout, "track.new: {\"tracks\":[1]}\n{\"audio_files_written\":0,\"path\":\"s.scraft\"}\n", "{}", got.stderr);
+    let got = invoke(&dir, &["run", "--in", "s.free-sound", "--cmd", "track.new", "--save", "s.free-sound", "--in-place"]);
+    assert_eq!(got.stdout, "track.new: {\"tracks\":[1]}\n{\"audio_files_written\":0,\"path\":\"s.free-sound\"}\n", "{}", got.stderr);
     // The saved session holds that track, so the next one is the second.
-    assert_eq!(invoke(&dir, &["run", "--in", "s.scraft", "--cmd", "track.new"]).stdout, "track.new: {\"tracks\":[2]}\n");
+    assert_eq!(invoke(&dir, &["run", "--in", "s.free-sound", "--cmd", "track.new"]).stdout, "track.new: {\"tracks\":[2]}\n");
     // An existing file that is no input is replaced without --in-place.
     for rate in ["32000", "22050"] {
         let got = invoke(&dir, &["convert", "in.wav", "o.wav", "--rate", rate]);
@@ -404,12 +404,12 @@ fn in_place_replaces_the_input_and_other_files_are_still_replaced() {
     assert_eq!(rate_of(&dir, "o.wav"), 22_050);
     // other.scraft gets the script's track, then is replaced by s.scraft as it is.
     let next_track = |session: &str| invoke(&dir, &["run", "--in", session, "--cmd", "track.new"]).stdout;
-    let got = invoke(&dir, &["script", "s.txt", "--in", "s.scraft", "--save", "other.scraft"]);
+    let got = invoke(&dir, &["script", "s.txt", "--in", "s.free-sound", "--save", "other.free-sound"]);
     assert_eq!(got.code, 0, "{}", got.stderr);
-    assert_eq!(next_track("other.scraft"), "track.new: {\"tracks\":[3]}\n");
-    let got = invoke(&dir, &["run", "--in", "s.scraft", "--save", "other.scraft"]);
+    assert_eq!(next_track("other.free-sound"), "track.new: {\"tracks\":[3]}\n");
+    let got = invoke(&dir, &["run", "--in", "s.free-sound", "--save", "other.free-sound"]);
     assert_eq!(got.code, 0, "{}", got.stderr);
-    assert_eq!(next_track("other.scraft"), "track.new: {\"tracks\":[2]}\n");
+    assert_eq!(next_track("other.free-sound"), "track.new: {\"tracks\":[2]}\n");
 }
 
 /// A write that fails leaves the input as it was: the new bytes go to a new file first.
@@ -436,15 +436,15 @@ fn failed_in_place_convert_keeps_the_input() {
 fn in_place_through_a_link_replaces_the_linked_input() {
     let dir = sandbox_with_session("in-place-link");
     std::os::unix::fs::symlink("in.wav", dir.join("link.wav")).unwrap();
-    std::os::unix::fs::symlink("s.scraft", dir.join("link.scraft")).unwrap();
+    std::os::unix::fs::symlink("s.free-sound", dir.join("link.free-sound")).unwrap();
     let got = invoke(&dir, &["convert", "in.wav", "link.wav", "--rate", "44100", "--in-place"]);
     assert_eq!(got.stdout, "wrote link.wav (1 ch, 44100 Hz, 0.00 s)\n", "{}", got.stderr);
     assert_eq!(rate_of(&dir, "in.wav"), 44_100);
-    let got = invoke(&dir, &["run", "--in", "s.scraft", "--cmd", "track.new", "--save", "link.scraft", "--in-place"]);
+    let got = invoke(&dir, &["run", "--in", "s.free-sound", "--cmd", "track.new", "--save", "link.free-sound", "--in-place"]);
     assert_eq!(got.code, 0, "{}", got.stderr);
     // s.scraft holds that track, so the next one is the second.
-    assert_eq!(invoke(&dir, &["run", "--in", "s.scraft", "--cmd", "track.new"]).stdout, "track.new: {\"tracks\":[2]}\n");
-    for link in ["link.wav", "link.scraft"] {
+    assert_eq!(invoke(&dir, &["run", "--in", "s.free-sound", "--cmd", "track.new"]).stdout, "track.new: {\"tracks\":[2]}\n");
+    for link in ["link.wav", "link.free-sound"] {
         assert!(dir.join(link).symlink_metadata().unwrap().file_type().is_symlink(), "{link}");
     }
 }
@@ -502,13 +502,13 @@ fn mcp_accepts_its_flags_in_both_spellings_and_exits_cleanly_on_empty_stdin() {
     for args in [&["mcp", "--automation-read-root", "."][..], &["mcp", "--automation-read-root=."][..]] {
         let got = invoke(&dir, args);
         assert_eq!((got.code, got.stdout.as_str()), (0, ""));
-        assert!(got.stderr.starts_with("soundcraft-cli: files confined: read ") && got.stderr.ends_with("; write none\n"), "{}", got.stderr);
+        assert!(got.stderr.starts_with("freehold-sound-cli: files confined: read ") && got.stderr.ends_with("; write none\n"), "{}", got.stderr);
     }
     // A repeated write-root flag is accepted in either spelling.
     let twice = invoke(&dir, &["mcp", "--automation-write-root=.", "--automation-write-root", "."]);
     assert_eq!(twice.code, 0);
     assert!(
-        twice.stderr.starts_with("soundcraft-cli: files confined: read none; write ") && !twice.stderr.contains("; write none"),
+        twice.stderr.starts_with("freehold-sound-cli: files confined: read none; write ") && !twice.stderr.contains("; write none"),
         "{}",
         twice.stderr
     );
@@ -556,10 +556,10 @@ fn non_unicode_file_names() {
     assert_eq!(code, 0, "{err}");
     assert!(std::fs::metadata(latin1("flac")).unwrap().len() > 0);
     // A session opens by path; only paths that go into the engine's JSON must be Unicode.
-    let (code, err) = run(vec!["run".into(), "--demo".into(), "--save".into(), dir.join("s.scraft").into()]);
+    let (code, err) = run(vec!["run".into(), "--demo".into(), "--save".into(), dir.join("s.free-sound").into()]);
     assert_eq!(code, 0, "{err}");
-    std::fs::rename(dir.join("s.scraft"), latin1("scraft")).unwrap();
-    let (code, err) = run(vec!["info".into(), latin1("scraft").into()]);
+    std::fs::rename(dir.join("s.free-sound"), latin1("free-sound")).unwrap();
+    let (code, err) = run(vec!["info".into(), latin1("free-sound").into()]);
     assert_eq!(code, 0, "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -573,7 +573,7 @@ fn non_unicode_session_outputs_are_rejected() {
     use std::os::unix::ffi::OsStringExt;
 
     let dir = sandbox("nonunicode-outputs");
-    for (flag, name) in [("--bounce", b"caf\xe9.wav".as_slice()), ("--save", b"caf\xe9.scraft".as_slice())] {
+    for (flag, name) in [("--bounce", b"caf\xe9.wav".as_slice()), ("--save", b"caf\xe9.free-sound".as_slice())] {
         let path = dir.join(OsString::from_vec(name.to_vec()));
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = soundcraft_cli::run(vec!["run".into(), "--demo".into(), flag.into(), path.into_os_string()], &mut out, &mut err);

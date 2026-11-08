@@ -8,7 +8,7 @@ version = "0.18.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.90"
-repository = "https://github.com/storytold/soundcraft"
+repository = "https://mata.network/help"
 
 [workspace.dependencies]
 # Remade With Rust: pure-Rust allocator (a double free aborts instead of handing one block to
@@ -139,3 +139,9 @@ egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "6d518f
 winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
 # Remade With Rust: serde_json fork with byte-identical output, for the whole dependency graph.
 serde_json = { git = "https://github.com/Remade-With-Rust/rusty_json_turbo", rev = "fedea2aa8025f4d7fd4eb02ea6041fbbee4d4d34" }
+
+[patch."https://github.com/storytold/craft-libs"]
+craft-update = { path = "../craft-libs/crates/update" }
+craft-ui = { path = "../craft-libs/crates/ui" }
+craft-media = { path = "../craft-libs/crates/media" }
+craft-docpath = { path = "../craft-libs/crates/docpath" }

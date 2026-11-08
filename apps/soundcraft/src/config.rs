@@ -8,7 +8,7 @@ use soundcraft_ui_egui::docking;
 /// Portable mode (#268): this file beside the executable keeps settings, autosaves, presets and
 /// logs in [`PORTABLE_DATA_DIR`] next to it instead of the user profile.
 const PORTABLE_MARKER: &str = "portable.txt";
-const PORTABLE_DATA_DIR: &str = "SoundCraftData";
+const PORTABLE_DATA_DIR: &str = "Freehold Sound Data";
 
 #[derive(Clone, Copy)]
 enum Platform {
@@ -47,10 +47,10 @@ fn config_dir_with(platform: Platform, env: impl Fn(&str) -> Option<OsString>, e
         }
     }
     match platform {
-        Platform::Mac => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/SoundCraft")),
-        Platform::Windows => env("APPDATA").map(|a| PathBuf::from(a).join("SoundCraft")),
+        Platform::Mac => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Freehold Sound")),
+        Platform::Windows => env("APPDATA").map(|a| PathBuf::from(a).join("Freehold Sound")),
         Platform::Other => {
-            env("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|c| c.join("soundcraft"))
+            env("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|c| c.join("Freehold Sound"))
         }
     }
 }
@@ -289,10 +289,10 @@ mod config_tests {
     #[test]
     fn config_unset_override_keeps_platform_defaults() {
         let vars = [("HOME", "/user"), ("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")];
-        assert_eq!(resolve(Platform::Mac, &vars), Some(PathBuf::from("/user/Library/Application Support/SoundCraft")));
-        assert_eq!(resolve(Platform::Windows, &vars), Some(PathBuf::from("/roaming/SoundCraft")));
-        assert_eq!(resolve(Platform::Other, &vars), Some(PathBuf::from("/xdg/soundcraft")));
-        assert_eq!(resolve(Platform::Other, &[("HOME", "/user")]), Some(PathBuf::from("/user/.config/soundcraft")));
+        assert_eq!(resolve(Platform::Mac, &vars), Some(PathBuf::from("/user/Library/Application Support/Freehold Sound")));
+        assert_eq!(resolve(Platform::Windows, &vars), Some(PathBuf::from("/roaming/Freehold Sound")));
+        assert_eq!(resolve(Platform::Other, &vars), Some(PathBuf::from("/xdg/Freehold Sound")));
+        assert_eq!(resolve(Platform::Other, &[("HOME", "/user")]), Some(PathBuf::from("/user/.config/Freehold Sound")));
         for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
             assert_eq!(resolve(platform, &[]), None);
         }
@@ -304,16 +304,16 @@ mod config_tests {
         let _ = std::fs::remove_dir_all(&exe);
         std::fs::create_dir_all(&exe).unwrap();
         let vars = [("APPDATA", "/roaming")];
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/SoundCraft")), "no marker: the profile");
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/Freehold Sound")), "no marker: the profile");
         std::fs::write(exe.join("portable.txt"), b"").unwrap();
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(exe.join("SoundCraftData")));
-        assert!(exe.join("SoundCraftData").is_dir());
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(exe.join("Freehold Sound Data")));
+        assert!(exe.join("Freehold Sound Data").is_dir());
         // The explicit override still wins.
         assert_eq!(resolve_with_exe(&[("SOUNDCRAFT_CONFIG_DIR", "/custom")], &exe), Some(PathBuf::from("/custom")));
         // A data folder that can't be made (a file is in the way) falls back to the profile.
-        std::fs::remove_dir_all(exe.join("SoundCraftData")).unwrap();
-        std::fs::write(exe.join("SoundCraftData"), b"").unwrap();
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/SoundCraft")));
+        std::fs::remove_dir_all(exe.join("Freehold Sound Data")).unwrap();
+        std::fs::write(exe.join("Freehold Sound Data"), b"").unwrap();
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/Freehold Sound")));
         std::fs::remove_dir_all(exe).unwrap();
     }
 

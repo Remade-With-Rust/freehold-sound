@@ -11,6 +11,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod args;
+pub mod control_auth;
 pub mod mcp;
 
 use serde_json::{Value, json};
@@ -64,7 +65,7 @@ impl Headless {
                 Ok(soundcraft_engine::inspect::session(&self.engine, params.get("detail").and_then(Value::as_str) == Some("full")))
             }
             m if m.starts_with("ui.") => {
-                Err(format!("`{m}` needs the desktop app: start `soundcraft --control 0` and use `soundcraft-cli mcp --connect PORT`"))
+                Err(format!("`{m}` needs the desktop app: start `freehold-sound --control 0` and use `freehold-sound-cli mcp --connect PORT`"))
             }
             other => Err(format!("unknown method `{other}`")),
         }
@@ -116,9 +117,9 @@ pub enum RemoteError {
     /// The host name didn't resolve.
     #[error("{addr}: {source}")]
     Resolve { addr: String, source: io::Error },
-    #[error("cannot reach SoundCraft at {addr}: no addresses found")]
+    #[error("cannot reach Freehold Sound at {addr}: no addresses found")]
     NoAddress { addr: String },
-    #[error("cannot reach SoundCraft at {addr}: {source}")]
+    #[error("cannot reach Freehold Sound at {addr}: {source}")]
     Unreachable { addr: String, source: io::Error },
     /// Reading or writing the connection failed.
     #[error(transparent)]
@@ -169,7 +170,7 @@ impl Remote {
     fn connection(&mut self) -> Result<&mut Connection, RemoteError> {
         match self.conn {
             Some(ref mut conn) => Ok(conn),
-            None => Ok(self.conn.insert(connect(&self.addr)?)),
+            None => Ok(self.conn.insert(connect_with_token(&self.addr)?)),
         }
     }
 
@@ -211,6 +212,23 @@ impl Remote {
     }
 }
 
+/// [`connect`], then the control channel's handshake when a token is known. Only to this machine: a
+/// token never goes to another host. Without one, the app refuses the first request and says why.
+fn connect_with_token(addr: &str) -> Result<Connection, RemoteError> {
+    let (mut w, mut r) = connect(addr)?;
+    let local = addr.starts_with("127.0.0.1:") || addr.starts_with("localhost:");
+    if let (true, Ok(token)) = (local, control_auth::client_token(addr)) {
+        writeln!(w, "{}", control_auth::auth_line(0, &token))?;
+        let mut buf = String::new();
+        r.read_line(&mut buf)?;
+        let v: Value = serde_json::from_str(&buf)?;
+        if !v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+            return Err(RemoteError::App(v.get("error").and_then(Value::as_str).unwrap_or("authentication required").to_string()));
+        }
+    }
+    Ok((w, r))
+}
+
 /// Connects to `addr` (`host:port`), trying each address it resolves to.
 fn connect(addr: &str) -> Result<Connection, RemoteError> {
     let socks = addr.to_socket_addrs().map_err(|source| RemoteError::Resolve { addr: addr.to_owned(), source })?;
@@ -244,7 +262,7 @@ impl Backend for Remote {
         true
     }
     fn describe(&self) -> String {
-        format!("SoundCraft app at {}", self.addr)
+        format!("Freehold Sound app at {}", self.addr)
     }
 }
 
@@ -268,7 +286,7 @@ mod tests {
         let mut r = Remote::new(&ControlTarget { host: Some("127.0.0.1".into()), port: 1 });
         let e = r.request("session.inspect", json!({})).unwrap_err();
         assert!(matches!(e, RemoteError::Unreachable { .. }), "{e:?}");
-        assert!(e.to_string().starts_with("cannot reach SoundCraft at 127.0.0.1:1: "), "{e}");
+        assert!(e.to_string().starts_with("cannot reach Freehold Sound at 127.0.0.1:1: "), "{e}");
     }
 
     #[test]

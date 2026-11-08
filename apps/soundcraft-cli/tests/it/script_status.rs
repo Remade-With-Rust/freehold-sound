@@ -23,7 +23,7 @@ impl Drop for Scratch {
 }
 
 fn invoke(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_soundcraft-cli")).current_dir(dir).env("SOUNDCRAFT_NO_PREFS", "1").args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_freehold-sound-cli")).current_dir(dir).env("SOUNDCRAFT_NO_PREFS", "1").args(args).output().unwrap()
 }
 
 #[test]
@@ -34,22 +34,22 @@ fn keep_going_runs_later_commands_and_finishes_but_reports_failure() {
         "audit.deliberately_invalid {}\ntrack.new {\"name\":\"After failure\",\"count\":1,\"format\":\"stereo\"}\n",
     )
     .unwrap();
-    let stop = invoke(&dir.0, &["script", "audit.txt", "--save", "stopped.scraft"]);
+    let stop = invoke(&dir.0, &["script", "audit.txt", "--save", "stopped.free-sound"]);
     assert_eq!(stop.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stop.stderr).contains("audit.deliberately_invalid"));
     assert!(!String::from_utf8_lossy(&stop.stdout).contains("track.new:"));
-    assert!(!dir.0.join("stopped.scraft").exists());
+    assert!(!dir.0.join("stopped.free-sound").exists());
 
     let keep = invoke(
         &dir.0,
-        &["script", "audit.txt", "--keep-going", "--bounce", "after.wav", "--start", "0", "--end", "0.01", "--save", "after.scraft", "--inspect"],
+        &["script", "audit.txt", "--keep-going", "--bounce", "after.wav", "--start", "0", "--end", "0.01", "--save", "after.free-sound", "--inspect"],
     );
     assert_eq!(keep.status.code(), Some(1), "{}", String::from_utf8_lossy(&keep.stderr));
     assert!(String::from_utf8_lossy(&keep.stderr).contains("audit.deliberately_invalid"));
     let stdout = String::from_utf8_lossy(&keep.stdout);
     assert!(stdout.contains("track.new:") && stdout.contains("After failure"), "{stdout}");
     assert!(dir.0.join("after.wav").is_file());
-    let info = invoke(&dir.0, &["info", "after.scraft"]);
+    let info = invoke(&dir.0, &["info", "after.free-sound"]);
     assert!(info.status.success(), "{}", String::from_utf8_lossy(&info.stderr));
     assert!(String::from_utf8_lossy(&info.stdout).contains("After failure"));
 }
@@ -62,27 +62,27 @@ fn successful_script_and_parsing_or_finish_failures_keep_their_status() {
     assert!(success.status.success(), "{}", String::from_utf8_lossy(&success.stderr));
 
     std::fs::write(dir.0.join("bad.txt"), "track.new {bad\ntrack.new {\"name\":\"Too late\"}\n").unwrap();
-    let malformed = invoke(&dir.0, &["script", "bad.txt", "--keep-going", "--save", "malformed.scraft"]);
+    let malformed = invoke(&dir.0, &["script", "bad.txt", "--keep-going", "--save", "malformed.free-sound"]);
     assert_eq!(malformed.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("bad JSON"));
     assert!(!String::from_utf8_lossy(&malformed.stdout).contains("track.new:"));
-    assert!(!dir.0.join("malformed.scraft").exists());
+    assert!(!dir.0.join("malformed.free-sound").exists());
 
     std::fs::write(dir.0.join("parent"), "not a directory").unwrap();
-    for (option, path) in [("--save", "parent/out.scraft"), ("--bounce", "parent/out.wav")] {
+    for (option, path) in [("--save", "parent/out.free-sound"), ("--bounce", "parent/out.wav")] {
         let fail = invoke(&dir.0, &["script", "good.txt", "--keep-going", option, path]);
         assert_eq!(fail.status.code(), Some(1), "{option}: {}", String::from_utf8_lossy(&fail.stderr));
         assert!(String::from_utf8_lossy(&fail.stderr).contains("parent"));
     }
 
     std::fs::write(dir.0.join("engine.txt"), "session.save {}\ntrack.new {\"name\":\"After engine failure\",\"count\":1}\n").unwrap();
-    let fail = invoke(&dir.0, &["script", "engine.txt", "--keep-going", "--save", "engine.scraft"]);
+    let fail = invoke(&dir.0, &["script", "engine.txt", "--keep-going", "--save", "engine.free-sound"]);
     assert_eq!(fail.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&fail.stderr).contains("session.save"));
     assert!(String::from_utf8_lossy(&fail.stdout).contains("track.new:"));
-    assert!(dir.0.join("engine.scraft").is_file());
+    assert!(dir.0.join("engine.free-sound").is_file());
 
-    let both_fail = invoke(&dir.0, &["script", "engine.txt", "--keep-going", "--save", "parent/out.scraft"]);
+    let both_fail = invoke(&dir.0, &["script", "engine.txt", "--keep-going", "--save", "parent/out.free-sound"]);
     assert_eq!(both_fail.status.code(), Some(1));
     let errors = String::from_utf8_lossy(&both_fail.stderr);
     assert!(errors.contains("session.save") && errors.contains("parent"), "{errors}");

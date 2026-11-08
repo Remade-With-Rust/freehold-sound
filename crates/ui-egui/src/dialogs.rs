@@ -198,7 +198,7 @@ impl Dialogs {
                 path: if home.is_empty() {
                     format!("{name}.{}", soundcraft_engine::io::BUNDLE_EXTENSION)
                 } else {
-                    format!("{home}/{name}/{name}.scraft")
+                    format!("{home}/{name}/{name}.free-sound")
                 },
                 key: "path".into(),
             },
@@ -1128,11 +1128,11 @@ mod tests {
     fn non_unicode_paths_are_reported_not_mangled() {
         use std::os::unix::ffi::OsStrExt;
         assert_eq!(unicode(std::path::Path::new("/a/café.wav")), Ok("/a/café.wav"));
-        let latin1 = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/a/caf\xe9.scraft"));
+        let latin1 = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/a/caf\xe9.free-sound"));
         assert_eq!(unicode(latin1), Err(NotUnicode(latin1.to_path_buf())));
         let mut app = SoundApp::new(Engine::default(), None, crate::Services::default());
         open_path(&mut app, latin1);
-        assert_eq!(app.ui.status, r#""/a/caf\xE9.scraft" is not valid Unicode"#);
+        assert_eq!(app.ui.status, r#""/a/caf\xE9.free-sound" is not valid Unicode"#);
         assert!(app.engine.path.is_none() && app.dialogs.open.is_none());
     }
 
@@ -1140,7 +1140,7 @@ mod tests {
     fn file_commands_get_path_prompts_with_sensible_names() {
         let e = soundcraft_engine::demo::demo_engine();
         let mut d = Dialogs::default();
-        for (id, ext) in [("file.export_sibelius", ".musicxml"), ("file.print_score", ".svg"), ("file.export_clip_groups", ".scgrp")] {
+        for (id, ext) in [("file.export_sibelius", ".musicxml"), ("file.print_score", ".svg"), ("file.export_clip_groups", ".free-sound-group")] {
             assert!(takes_path(id), "{id}");
             assert!(d.open_for_command(&e, id), "{id}");
             match d.open.take() {

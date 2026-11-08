@@ -7,7 +7,9 @@ use super::{Arc, EncodeOptions, Engine, EngineError, FileFormat, OsStr, Path, Re
 /// Extension of a session bundle: one zip file holding the `.scraft` session and its
 /// `Audio Files/`, the same layout as a saved session folder. The browser has no folders, so it
 /// saves and opens sessions as bundles.
-pub const BUNDLE_EXTENSION: &str = "scraftz";
+pub const BUNDLE_EXTENSION: &str = "free-soundz";
+/// The bundle extension SoundCraft and Freehold Sound -1 wrote. Still opened.
+pub const OLD_BUNDLE_EXTENSION: &str = "scraftz";
 
 /// Most entries and bytes a bundle may unpack to (bundles are hostile input). The writer keeps to
 /// them too, so a bundle it saves always opens again (#433).
@@ -153,8 +155,8 @@ mod bundle_tests {
         // #892: a session the browser hands over as bytes has the cap a session file has. The
         // bytes are zeroed on allocation and never read, so they take no memory.
         let huge = vec![0u8; usize::try_from(super::super::MAX_SESSION_BYTES).unwrap() + 1];
-        let err = open_session_bytes(&mut Engine::default(), "Huge.scraft", &huge).unwrap_err().to_string();
-        assert_eq!(err, "Huge.scraft is too large to open (over 256 MiB)");
+        let err = open_session_bytes(&mut Engine::default(), "Huge.free-sound", &huge).unwrap_err().to_string();
+        assert_eq!(err, "Huge.free-sound is too large to open (over 256 MiB)");
     }
 
     #[test]
@@ -168,16 +170,16 @@ mod bundle_tests {
         {
             let _limit = super::super::SessionLimit::set(inside.max(bare.len() as u64));
             assert!(session_bundle(e.session()).is_ok());
-            assert!(open_session_bytes(&mut Engine::default(), "Song.scraftz", &bundle).is_ok());
-            assert!(open_session_bytes(&mut Engine::default(), "Song.scraft", bare.as_bytes()).is_ok());
+            assert!(open_session_bytes(&mut Engine::default(), "Song.free-soundz", &bundle).is_ok());
+            assert!(open_session_bytes(&mut Engine::default(), "Song.free-sound", bare.as_bytes()).is_ok());
         }
         let _limit = super::super::SessionLimit::set(inside.min(bare.len() as u64) - 1);
         let err = session_bundle(e.session()).unwrap_err().to_string();
         assert!(err.starts_with("the session is too large to save"), "{err}");
-        let err = open_session_bytes(&mut Engine::default(), "Song.scraftz", &bundle).unwrap_err().to_string();
-        assert!(err.starts_with("bundle: ") && err.contains(".scraft is too large to open"), "{err}");
-        let err = open_session_bytes(&mut Engine::default(), "Song.scraft", bare.as_bytes()).unwrap_err().to_string();
-        assert!(err.starts_with("Song.scraft is too large to open"), "{err}");
+        let err = open_session_bytes(&mut Engine::default(), "Song.free-soundz", &bundle).unwrap_err().to_string();
+        assert!(err.starts_with("bundle: ") && err.contains(".free-sound is too large to open"), "{err}");
+        let err = open_session_bytes(&mut Engine::default(), "Song.free-sound", bare.as_bytes()).unwrap_err().to_string();
+        assert!(err.starts_with("Song.free-sound is too large to open"), "{err}");
     }
 
     #[test]
@@ -188,7 +190,7 @@ mod bundle_tests {
         assert!(bytes.starts_with(b"PK\x03\x04"));
         assert!(fresh.sources.iter().all(|s| s.path.starts_with("Audio Files/") && !s.unsaved));
         let mut r = Engine::default();
-        let missing = open_session_bytes(&mut r, "Midnight Groove.scraftz", &bytes).unwrap();
+        let missing = open_session_bytes(&mut r, "Midnight Groove.free-soundz", &bytes).unwrap();
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(r.session().track_by_name("Kick").unwrap().mixer.volume_db, -7.0);
         assert_eq!(r.session().tracks.len(), e.session().tracks.len());
@@ -197,7 +199,7 @@ mod bundle_tests {
             assert_eq!(a.buffer.channels, b.buffer.channels, "{}: float WAV keeps every sample", src.name);
         }
         assert!(!r.is_dirty());
-        assert_eq!(r.path.as_deref(), Some("Midnight Groove.scraftz"));
+        assert_eq!(r.path.as_deref(), Some("Midnight Groove.free-soundz"));
     }
 
     #[test]
@@ -214,11 +216,11 @@ mod bundle_tests {
             w.start_file(path.as_str(), opts).unwrap();
             w.write_all(&files[path]).unwrap();
         }
-        w.start_file("Song.scraft", opts).unwrap();
+        w.start_file("Song.free-sound", opts).unwrap();
         w.write_all(s.to_json().unwrap().as_bytes()).unwrap();
         let bundle = w.finish().unwrap().into_inner();
         let mut r = Engine::default();
-        let missing = open_session_bytes(&mut r, "Song.scraftz", &bundle).unwrap();
+        let missing = open_session_bytes(&mut r, "Song.free-soundz", &bundle).unwrap();
         assert!(missing.is_empty(), "{missing:?}");
         for src in &r.session().sources {
             assert!(r.session().pool.get(src.id).is_some(), "{} has no audio", src.name);
@@ -230,7 +232,7 @@ mod bundle_tests {
         use std::io::Write as _;
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        w.start_file("Song.scraft", opts).unwrap();
+        w.start_file("Song.free-sound", opts).unwrap();
         w.write_all(Session::default().to_json().unwrap().as_bytes()).unwrap();
         w.start_file("Audio Files/a.wav", opts).unwrap();
         w.write_all(&[7u8; 4096]).unwrap();
@@ -268,7 +270,7 @@ mod bundle_tests {
         let paths: std::collections::HashSet<_> = fresh.sources.iter().map(|s| s.path.clone()).collect();
         assert_eq!(paths.len(), n);
         let mut r = Engine::default();
-        assert!(open_session_bytes(&mut r, "x.scraftz", &bytes).unwrap().is_empty());
+        assert!(open_session_bytes(&mut r, "x.free-soundz", &bytes).unwrap().is_empty());
     }
 
     #[test]
@@ -277,7 +279,7 @@ mod bundle_tests {
         let (_, fresh) = session_bundle(e.session()).unwrap();
         let text = fresh.to_json().unwrap();
         let mut r = Engine::default();
-        let missing = open_session_bytes(&mut r, "Song.scraft", text.as_bytes()).unwrap();
+        let missing = open_session_bytes(&mut r, "Song.free-sound", text.as_bytes()).unwrap();
         assert_eq!(missing.len(), fresh.sources.len());
         assert_eq!(r.session().tracks.len(), fresh.tracks.len());
     }
@@ -286,13 +288,13 @@ mod bundle_tests {
     fn hostile_bundles_are_errors_not_panics() {
         let mut r = Engine::default();
         for bad in [&b"PK\x03\x04 not really a zip"[..], b"", b"{ not json", b"\xff\xfe\x00"] {
-            assert!(open_session_bytes(&mut r, "bad.scraftz", bad).is_err());
+            assert!(open_session_bytes(&mut r, "bad.free-soundz", bad).is_err());
         }
         // A valid zip without a session inside.
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         w.start_file("Audio Files/a.wav", zip::write::SimpleFileOptions::default()).unwrap();
         let only_audio = w.finish().unwrap().into_inner();
-        assert!(open_session_bytes(&mut r, "a.scraftz", &only_audio).is_err());
+        assert!(open_session_bytes(&mut r, "a.free-soundz", &only_audio).is_err());
         assert_eq!(r.session().tracks.len(), 0, "a failed open leaves the document alone");
     }
 

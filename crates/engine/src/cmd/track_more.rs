@@ -15,7 +15,9 @@ pub fn trim_param() -> AutoParam {
     AutoParam::Plugin { slot: u8::MAX, param: "trim".into() }
 }
 
-const PRESET_FORMAT: &str = "soundcraft-track-preset";
+const PRESET_FORMAT: &str = "freehold-sound-track-preset";
+/// What SoundCraft and Freehold Sound -1 wrote. Still read.
+const OLD_PRESET_FORMAT: &str = "soundcraft-track-preset";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -274,8 +276,8 @@ fn load_preset(e: &mut Engine, p: &Value) -> Result<Value> {
     let tracks = tracks_required(e, id, p)?;
     let text = crate::io::read_text(&path)?;
     let v: Value = serde_json::from_str(&text).map_err(|err| EngineError::Io(format!("{path}: {err}")))?;
-    if v.get("format").and_then(Value::as_str) != Some(PRESET_FORMAT) {
-        return Err(EngineError::Io(format!("{path}: not a SoundCraft track preset")));
+    if !v.get("format").and_then(Value::as_str).is_some_and(|f| f == PRESET_FORMAT || f == OLD_PRESET_FORMAT) {
+        return Err(EngineError::Io(format!("{path}: not a Freehold Sound track preset")));
     }
     let mut mixer: soundcraft_model::Mixer =
         serde_json::from_value(v.get("mixer").cloned().unwrap_or(Value::Null)).map_err(|err| EngineError::Io(format!("{path}: {err}")))?;

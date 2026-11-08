@@ -186,7 +186,7 @@ fn remove_media(dir: &std::path::Path) {
         let p = entry.path();
         if p.is_dir() {
             remove_media(&p);
-        } else if p.extension().is_some_and(|x| x != "scraft") {
+        } else if p.extension().is_some_and(|x| x != "free-sound") {
             let _ = std::fs::remove_file(&p);
         }
     }
@@ -197,7 +197,7 @@ fn session_open_reports_missing_media() {
     let mut e = crate::demo::demo_engine();
     let dir = std::env::temp_dir().join(format!("soundcraft-open-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let path = dir.join("Gone.scraft").to_string_lossy().into_owned();
+    let path = dir.join("Gone.free-sound").to_string_lossy().into_owned();
     e.execute("session.save_as", &json!({"path": path})).unwrap();
     let mut ok = Engine::default();
     assert!(ok.execute("session.open", &json!({"path": path})).unwrap()["missing"].as_array().is_some_and(Vec::is_empty));
@@ -212,7 +212,7 @@ fn session_open_reports_missing_media() {
 fn saving_a_session_without_audio_creates_its_folder() {
     let dir = std::env::temp_dir().join(format!("soundcraft-new-folder-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let path = dir.join("Song").join("Song.scraft");
+    let path = dir.join("Song").join("Song.free-sound");
     Engine::default().execute("session.save_as", &json!({"path": path.to_string_lossy()})).unwrap();
     assert!(path.exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -255,7 +255,7 @@ fn same_named_clips_export_as_separate_files() {
 #[test]
 fn exports_the_selected_clips_and_refuses_an_empty_selection() {
     let mut e = crate::demo::demo_engine();
-    let dir = std::env::temp_dir().join(format!("soundcraft-clips-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("freehold-sound-clips-{}", std::process::id()));
     let p = json!({"dir": dir.to_string_lossy()});
     e.execute("edit.select_none", &json!({})).unwrap();
     assert!(e.execute("file.export_clips", &p).is_err());
@@ -361,7 +361,7 @@ fn repeated_consolidate_keeps_distinct_audio_files() {
     let dir = std::env::temp_dir().join(format!("sc-consolidate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("Tone.scraft");
+    let path = dir.join("Tone.free-sound");
     e.execute("session.save_as", &json!({"path": path.to_string_lossy()})).unwrap();
     let mut opened = Engine::default();
     opened.execute("session.open", &json!({"path": path.to_string_lossy()})).unwrap();
@@ -379,13 +379,13 @@ fn save_copy_leaves_the_open_session_alone() {
     let dir = std::env::temp_dir().join(format!("sc-save-copy-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let original = dir.join("Original.scraft");
+    let original = dir.join("Original.free-sound");
     e.execute("session.save_as", &json!({"path": original.to_string_lossy()})).unwrap();
     e.execute("track.new", &json!({"count": 1, "name": "Extra", "format": "mono"})).unwrap();
     assert!(e.is_dirty());
     let copy_dir = dir.join("copy");
     std::fs::create_dir_all(&copy_dir).unwrap();
-    let copy = copy_dir.join("Copy.scraft");
+    let copy = copy_dir.join("Copy.free-sound");
     e.execute("session.save_copy", &json!({"path": copy.to_string_lossy()})).unwrap();
     assert_eq!(e.path.as_deref(), Some(original.to_string_lossy().as_ref()));
     assert_eq!(e.session().name, "Original");

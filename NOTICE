@@ -3,9 +3,7 @@ Copyright (c) 2026 ArtCraft Team and the SoundCraft contributors.
 Licensed under the MIT License or the Apache License, Version 2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE).
 
-The ArtCraft name, wordmark and logos in docs/brand/ are trademarks of the ArtCraft Team. They are
-not open source and are not covered by the license above; their terms are in
-docs/brand/LICENSE-brand.txt.
+Freehold Sound is based on SoundCraft by the ArtCraft team. MIT OR Apache-2.0. The ArtCraft name, wordmark and logos, which are trademarks of the ArtCraft Team, were removed from this build.
 
 Third-party material
 
@@ -321,3 +319,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+symphonia (dependency)
+----------------------
+The symphonia crates, which decode the formats the Remade With Rust decoders don't cover, are licensed
+under the Mozilla Public License 2.0, unmodified. Their source is at https://github.com/pdeljanov/Symphonia
+and on crates.io. The licence is at https://mozilla.org/MPL/2.0/.

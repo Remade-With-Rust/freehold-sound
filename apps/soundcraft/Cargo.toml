@@ -1,11 +1,12 @@
 [package]
 name = "soundcraft"
-description = "SoundCraft desktop app"
+description = "Freehold Sound desktop app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-default-run = "soundcraft"
+default-run = "freehold-sound"
+autobins = false
 
 [lints]
 workspace = true
@@ -16,6 +17,8 @@ asio = ["soundcraft-playback/asio"]
 
 [dependencies]
 rusty_alloc-api = { workspace = true }
+soundcraft-dsp.workspace = true
+getrandom = "0.3"
 soundcraft-engine.workspace = true
 soundcraft-audio-io.workspace = true
 soundcraft-ui-egui.workspace = true
@@ -49,3 +52,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 
 [target.'cfg(windows)'.dependencies]
 craft-update = { workspace = true }
+
+[[bin]]
+name = "freehold-sound"
+path = "src/main.rs"

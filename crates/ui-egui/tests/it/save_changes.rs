@@ -70,7 +70,7 @@ fn closing_a_modified_session_asks_first() {
 fn save_in_the_question_saves_before_closing() {
     let dir = std::env::temp_dir().join(format!("soundcraft-save-changes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let path = dir.join("Song.scraft").to_string_lossy().into_owned();
+    let path = dir.join("Song.free-sound").to_string_lossy().into_owned();
 
     let mut h = harness();
     mute_kick(&mut h);
@@ -102,7 +102,7 @@ fn session_bytes() -> Vec<u8> {
 }
 
 fn open_bytes(h: &mut Harness<'_, SoundApp>) {
-    dialogs::open_session_bytes(h.state_mut(), "Other.scraft".into(), session_bytes());
+    dialogs::open_session_bytes(h.state_mut(), "Other.free-sound".into(), session_bytes());
     steps(h);
 }
 
@@ -134,7 +134,7 @@ fn a_session_read_in_the_browser_asks_before_replacing_a_modified_one() {
 fn save_in_the_question_saves_before_opening_a_session_read_in_the_browser() {
     let dir = std::env::temp_dir().join(format!("soundcraft-save-changes-bytes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let path = dir.join("Song.scraft").to_string_lossy().into_owned();
+    let path = dir.join("Song.free-sound").to_string_lossy().into_owned();
 
     let mut h = harness();
     mute_kick(&mut h);

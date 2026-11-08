@@ -57,7 +57,7 @@ pub fn open_path(app: &mut SoundApp, path: &std::path::Path) {
         }
     };
     let lower = p.to_ascii_lowercase();
-    let r = if lower.ends_with(".scraft") {
+    let r = if lower.ends_with(".free-sound") || lower.ends_with(".scraft") {
         run_or_ask(app, "session.open", json!({"path": p}))
     } else if lower.ends_with(".mid") || lower.ends_with(".midi") || lower.ends_with(".smf") {
         app.run("file.import_midi", json!({"path": p}))
@@ -131,9 +131,9 @@ pub(super) fn path_dialog(id: &str, home: &str, name: &str) -> Option<Dialog> {
         "file.export_midi" => ".mid",
         "file.export_sibelius" => ".musicxml",
         "file.print_score" => ".svg",
-        "file.export_clip_groups" => ".scgrp",
+        "file.export_clip_groups" => ".free-sound-group",
         "file.export_session_text" => ".txt",
-        _ if id.contains("session") => ".scraft",
+        _ if id.contains("session") => ".free-sound",
         _ => "",
     };
     let path = if importing || key == "dir" { format!("{home}/") } else { format!("{home}/{name}{ext}") };

@@ -57,7 +57,7 @@ fn not_found() -> std::io::Error {
 #[track_caller]
 fn assert_refused(got: &Invoke, port: u16) {
     assert_eq!((got.code, got.stdout.as_str()), (1, ""));
-    let prefix = format!("error: cannot reach SoundCraft at 127.0.0.1:{port}: ");
+    let prefix = format!("error: cannot reach Freehold Sound at 127.0.0.1:{port}: ");
     assert!(got.stderr.starts_with(&prefix) && got.stderr.contains(" (os error ") && got.stderr.ends_with(")\n"), "{}", got.stderr);
 }
 
@@ -65,7 +65,7 @@ fn assert_refused(got: &Invoke, port: u16) {
 fn top_level_help_lists_every_subcommand_on_stdout() {
     let long = invoke(&["--help"]);
     let help = assert_help(&long);
-    assert!(help.starts_with("soundcraft-cli: SoundCraft without a window\n\nUsage: soundcraft-cli <COMMAND>\n"), "{help}");
+    assert!(help.starts_with("freehold-sound-cli: Freehold Sound without a window\n\nUsage: freehold-sound-cli <COMMAND>\n"), "{help}");
     for sub in ["info", "convert", "run", "script", "commands", "describe", "app", "mcp", "parity", "plugins", "help"] {
         assert!(help.contains(&format!("\n  {sub} ")), "{sub}: {help}");
     }
@@ -78,7 +78,7 @@ fn top_level_help_lists_every_subcommand_on_stdout() {
 
 #[test]
 fn version_flags_print_the_long_version_to_stdout() {
-    let expected = format!("soundcraft-cli {} ({} {})\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    let expected = format!("freehold-sound-cli {} ({} {})\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     for spelling in ["--version", "-V"] {
         let got = invoke(&[spelling]);
         assert_eq!((got.code, got.stdout, got.stderr), (0, expected.clone(), String::new()), "{spelling}");
@@ -131,13 +131,13 @@ fn unknown_subcommand_is_a_usage_error() {
 #[test]
 fn every_subcommand_has_help_listing_its_arguments() {
     let engine = [
-        "--in <S.scraft>",
+        "--in <S.free-sound>",
         "--demo",
         "--sample",
         "--bounce <OUT>",
         "--start <T>",
         "--end <T>",
-        "--save <S.scraft>",
+        "--save <S.free-sound>",
         "--inspect",
         "--compact",
         "--in-place",
@@ -169,14 +169,14 @@ fn every_subcommand_has_help_listing_its_arguments() {
     for &(sub, usage, args) in cases {
         let long = invoke(&[sub, "--help"]);
         let help = assert_help(&long);
-        assert!(help.contains(&format!("\nUsage: soundcraft-cli {usage}\n")), "{sub}: {help}");
+        assert!(help.contains(&format!("\nUsage: freehold-sound-cli {usage}\n")), "{sub}: {help}");
         let shared: &[&str] = if matches!(sub, "run" | "script") { &engine } else { &[] };
         for arg in args.iter().chain(shared).chain(&["-h, --help"]) {
             assert!(help.contains(arg), "{sub} lacks {arg}: {help}");
         }
         // `help SUB` is `SUB --help`; `-h` is the one-line-per-flag summary.
         assert_eq!(invoke(&["help", sub]).stdout, long.stdout, "help {sub}");
-        assert!(assert_help(&invoke(&[sub, "-h"])).contains(&format!("\nUsage: soundcraft-cli {usage}\n")), "{sub} -h");
+        assert!(assert_help(&invoke(&[sub, "-h"])).contains(&format!("\nUsage: freehold-sound-cli {usage}\n")), "{sub} -h");
     }
 }
 
@@ -185,15 +185,15 @@ fn help_wins_over_a_mistake_before_it() {
     let help = invoke(&["run", "--help"]).stdout;
     assert_eq!(assert_help(&invoke(&["run", "--bounce", "--help"])), help);
     assert_eq!(assert_help(&invoke(&["run", "--bogus", "--help"])), help);
-    assert!(assert_help(&invoke(&["convert", "--rate", "-h"])).contains("Usage: soundcraft-cli convert"));
-    assert!(assert_help(&invoke(&["mcp", "--connect", "--help"])).contains("Usage: soundcraft-cli mcp"));
+    assert!(assert_help(&invoke(&["convert", "--rate", "-h"])).contains("Usage: freehold-sound-cli convert"));
+    assert!(assert_help(&invoke(&["mcp", "--connect", "--help"])).contains("Usage: freehold-sound-cli mcp"));
     // After `--`, `--help` is a value.
     assert_eq!(invoke(&["info", "--", "--help"]).code, 1);
 }
 
 #[test]
 fn run_and_script_value_flags_without_a_value_are_usage_errors() {
-    for (flag, name) in [("--cmd", "ID[=JSON]"), ("--in", "S.scraft"), ("--save", "S.scraft"), ("--bounce", "OUT"), ("--start", "T"), ("--end", "T")]
+    for (flag, name) in [("--cmd", "ID[=JSON]"), ("--in", "S.free-sound"), ("--save", "S.free-sound"), ("--bounce", "OUT"), ("--start", "T"), ("--end", "T")]
     {
         let message = format!("a value is required for '{flag} <{name}>' but none was supplied");
         assert_usage_error(&invoke(&["run", flag]), &message);
@@ -319,8 +319,8 @@ fn compact_without_inspect_is_a_usage_error() {
 #[test]
 fn run_command_failures() {
     assert_fails(&invoke(&["run", "--cmd", "nosuch.cmd"]), "nosuch.cmd: unknown command `nosuch.cmd`");
-    assert_fails(&invoke(&["run", "--in", "nope.scraft"]), &format!("nope.scraft: {}", not_found()));
-    assert_fails(&invoke(&["run", "--in=nope.scraft"]), &format!("nope.scraft: {}", not_found()));
+    assert_fails(&invoke(&["run", "--in", "nope.free-sound"]), &format!("nope.free-sound: {}", not_found()));
+    assert_fails(&invoke(&["run", "--in=nope.free-sound"]), &format!("nope.free-sound: {}", not_found()));
 }
 
 /// Relations and typed values are checked by clap: exit 2, the message names the flag, and nothing runs.
@@ -331,8 +331,8 @@ fn flag_relations_and_typed_values_are_usage_errors() {
         (&["convert", "in.wav", "o.wav", "--rate", "0"], "invalid value '0' for '--rate <HZ>'"),
         (&["convert", "in.wav", "o.wav", "--rate=abc"], "invalid value 'abc' for '--rate <HZ>'"),
         (&["convert", "in.wav", "o.wav", "--bit-depth", "8"], "invalid value '8' for '--bit-depth <16|24|32f>'"),
-        (&["run", "--in", "s.scraft", "--demo"], "the argument '--in <S.scraft>' cannot be used with '--demo'"),
-        (&["script", "s.txt", "--in", "s.scraft", "--sample"], "the argument '--in <S.scraft>' cannot be used with '--demo'"),
+        (&["run", "--in", "s.free-sound", "--demo"], "the argument '--in <S.free-sound>' cannot be used with '--demo'"),
+        (&["script", "s.txt", "--in", "s.free-sound", "--sample"], "the argument '--in <S.free-sound>' cannot be used with '--demo'"),
         (&["run", "--start", "1"], "the following required arguments were not provided:\n  --bounce <OUT>"),
         (&["script", "s.txt", "--end", "1"], "the following required arguments were not provided:\n  --bounce <OUT>"),
         (&["run", "--bounce", "b.wav", "--start", ""], "invalid value '' for '--start <T>'"),

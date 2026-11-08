@@ -19,7 +19,7 @@ mod session;
 mod strip;
 
 use bundle::BundleLimits;
-pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
+pub use bundle::{BUNDLE_EXTENSION, OLD_BUNDLE_EXTENSION, open_session_bytes, session_bundle};
 pub use import::{DecodedImport, add_source, decode_import, import_audio_bytes, load_sampler_bytes, relink_videos};
 pub(crate) use import::{MAX_IMPORT_SAMPLES, at_rate, place_decoded};
 pub use midi::{export_midi, import_midi_bytes};
@@ -124,7 +124,7 @@ pub(crate) fn session_size(name: impl std::fmt::Display, len: u64, saving: bool)
     }
     let most = if limit >= 1 << 20 { format!("{} MiB", limit >> 20) } else { format!("{limit} bytes") };
     Err(EngineError::Io(if saving {
-        format!("{name} is too large to save: over {most}, more than SoundCraft opens")
+        format!("{name} is too large to save: over {most}, more than Freehold Sound opens")
     } else {
         format!("{name} is too large to open (over {most})")
     }))
@@ -140,7 +140,7 @@ pub(crate) fn read_session_text(path: impl AsRef<Path>) -> Result<String> {
 /// [`session_limit`].
 pub(crate) fn session_bytes_text(name: &str, bytes: &[u8]) -> Result<String> {
     session_size(name, bytes.len() as u64, false)?;
-    String::from_utf8(bytes.to_vec()).map_err(|_| EngineError::Io(format!("{name}: not a SoundCraft session")))
+    String::from_utf8(bytes.to_vec()).map_err(|_| EngineError::Io(format!("{name}: not a Freehold Sound session")))
 }
 
 /// How many bytes [`Session::to_json`] makes of `s`, counted without keeping them.
@@ -897,7 +897,7 @@ fn read_bundle(bytes: &[u8], limits: BundleLimits) -> Result<(String, std::colle
         if total > limits.bytes {
             return Err(EngineError::Io("bundle: too large".into()));
         }
-        let is_session = !rel.contains('/') && Path::new(&rel).extension().and_then(OsStr::to_str) == Some(soundcraft_model::SESSION_EXTENSION);
+        let is_session = !rel.contains('/') && Path::new(&rel).extension().and_then(OsStr::to_str).is_some_and(soundcraft_model::is_session_extension);
         if is_session && text.is_none() {
             session_size(format_args!("bundle: {rel}"), size, false)?;
         }
@@ -910,7 +910,7 @@ fn read_bundle(bytes: &[u8], limits: BundleLimits) -> Result<(String, std::colle
             files.insert(rel, data);
         }
     }
-    let text = text.ok_or_else(|| EngineError::Io("bundle: no .scraft session inside".into()))?;
+    let text = text.ok_or_else(|| EngineError::Io("bundle: no .free-sound session inside".into()))?;
     Ok((text, files))
 }
 
