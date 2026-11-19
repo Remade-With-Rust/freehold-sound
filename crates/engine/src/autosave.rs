@@ -12,8 +12,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-const SESSION: &str = "session.scraft";
+const SESSION: &str = "session.free-sound";
 const ORIGIN: &str = "origin";
+/// The name Freehold Sound -1 gave the autosaved session. A leftover with it is still recovered.
+const OLD_SESSION: &str = "session.scraft";
+
+/// The autosaved session in `dir`, under the new name or, from an older build, the old one.
+fn session_in(dir: &Path) -> PathBuf {
+    let new = dir.join(SESSION);
+    if new.exists() { new } else { dir.join(OLD_SESSION) }
+}
 const LOCK: &str = "lock";
 /// The plan of a recording still running when the folder was written.
 const RECORDING: &str = "recording.json";
@@ -300,13 +308,13 @@ pub fn leftovers(root: &Path) -> Vec<Leftover> {
         }
         let origin = std::fs::read_to_string(dir.join(ORIGIN)).ok().filter(|o| !o.is_empty());
         let origin_saved = origin.as_ref().and_then(|o| std::fs::metadata(o).and_then(|m| m.modified()).ok());
-        let saved = std::fs::metadata(dir.join(SESSION)).and_then(|m| m.modified());
+        let saved = std::fs::metadata(session_in(&dir)).and_then(|m| m.modified());
         let recording = dir.join(RECORDING).is_file();
         #[cfg(not(target_arch = "wasm32"))]
         drop(lock);
         match saved {
             Ok(saved) if recording || origin_saved.is_none_or(|o| saved > o) => {
-                let name = saved_name(&dir.join(SESSION)).unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                let name = saved_name(&session_in(&dir)).unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
                 out.push(Leftover { dir, name, origin, saved, recording });
             }
             _ => {
@@ -338,7 +346,7 @@ fn saved_name(file: &Path) -> Option<String> {
 /// media that couldn't be loaded.
 pub fn recover(e: &mut Engine, left: &Leftover) -> Result<Vec<String>> {
     let mut r = Engine::default();
-    let session = left.dir.join(SESSION);
+    let session = session_in(&left.dir);
     let links = left.origin.as_deref().map_or(session.as_path(), Path::new);
     let mut missing = open_session_linked(&mut r, &session, links)?;
     let mut s = r.session().clone();
@@ -402,14 +410,14 @@ fn repair_take(path: &Path, folders: &[PathBuf], channels: usize, rate: u32) -> 
     }
     let folder = path.parent().and_then(|d| std::fs::canonicalize(d).ok());
     if !folder.is_some_and(|d| folders.contains(&d)) {
-        return Err(refuse("not in a folder SoundCraft records into"));
+        return Err(refuse("not in a folder Freehold Sound records into"));
     }
     let header = |frames| soundcraft_audio_io::wav_float_header(channels, rate, frames).map_err(std::io::Error::other);
     let expected = header(0)?;
     let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path)?;
     let mut head = vec![0u8; expected.len()];
     if std::io::Read::read_exact(&mut f, &mut head).is_err() || !is_take_header(&head, &expected) {
-        return Err(refuse("not a take SoundCraft recorded"));
+        return Err(refuse("not a take Freehold Sound recorded"));
     }
     let audio = f.metadata()?.len().saturating_sub(expected.len() as u64);
     let frames = audio / (channels.max(1) as u64 * 4);
@@ -537,7 +545,7 @@ mod tests {
     #[test]
     fn saved_audio_is_referenced_and_takes_are_copied_once() {
         let dir = folder("autosave-copies");
-        let path = dir.join("Song/Song.scraft");
+        let path = dir.join("Song/Song.free-sound");
         let mut e = Engine::default();
         record(&mut e, 0.5);
         crate::io::save_session(&mut e, &path.to_string_lossy()).unwrap();
@@ -824,7 +832,7 @@ mod tests {
     #[test]
     fn unsaved_work_is_offered_once_its_session_closes() {
         let dir = folder("autosave-leftovers");
-        let path = dir.join("Song.scraft").to_string_lossy().into_owned();
+        let path = dir.join("Song.free-sound").to_string_lossy().into_owned();
         let root = dir.join("Autosave");
         std::fs::create_dir_all(&dir).unwrap();
         let mut e = Engine::default();

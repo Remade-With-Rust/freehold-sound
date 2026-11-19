@@ -56,11 +56,15 @@ fn with_reason(e: &libloading::Error) -> String {
 impl Bundle {
     /// Loads (once per path, then cached for the life of the process) and initialises a `.clap`.
     pub fn load(path: &Path) -> Result<Arc<Bundle>, ClapError> {
+        if !soundcraft_dsp::hosting::allowed() {
+            return Err(ClapError::Load(path.display().to_string(), "third-party plugins are off".into()));
+        }
         let mut map = loaded().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(b) = map.get(path) {
             return Ok(b.clone());
         }
         let b = Arc::new(Bundle::open(path)?);
+        soundcraft_dsp::hosting::note_loaded();
         map.insert(path.to_path_buf(), b.clone());
         Ok(b)
     }
@@ -167,9 +171,9 @@ impl Bundle {
         let host = Box::new(clap_host {
             clap_version: CLAP_VERSION,
             host_data: Arc::as_ptr(&state).cast_mut().cast::<c_void>(),
-            name: c"SoundCraft".as_ptr(),
-            vendor: c"SoundCraft contributors".as_ptr(),
-            url: c"https://github.com/storytold/soundcraft".as_ptr(),
+            name: c"Freehold Sound".as_ptr(),
+            vendor: c"Freehold".as_ptr(),
+            url: c"https://mata.network/help".as_ptr(),
             version: c"0.1.0".as_ptr(),
             get_extension: Some(host_get_extension),
             request_restart: Some(host_request_restart),

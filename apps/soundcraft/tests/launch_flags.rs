@@ -3,7 +3,7 @@
 use std::process::{Command, Output};
 
 fn soundcraft(args: &[&str], control_port: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_soundcraft"))
+    Command::new(env!("CARGO_BIN_EXE_freehold-sound"))
         .args(args)
         .env("SOUNDCRAFT_NO_PREFS", "1")
         .env("SOUNDCRAFT_CONTROL_PORT", control_port)
@@ -13,7 +13,7 @@ fn soundcraft(args: &[&str], control_port: &str) -> Output {
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .output()
-        .expect("run soundcraft")
+        .expect("run freehold-sound")
 }
 
 #[test]

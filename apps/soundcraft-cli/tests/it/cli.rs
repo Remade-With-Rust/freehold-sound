@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 use serde_json::Value;
 
 fn bin() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soundcraft-cli"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_freehold-sound-cli"));
     cmd.env("SOUNDCRAFT_NO_PREFS", "1");
     cmd
 }
@@ -91,8 +91,8 @@ fn mcp_automation_roots_confine_the_server() {
     let calls = [
         ("import_audio", serde_json::json!({"path": work.join("in.wav").to_str().unwrap()})),
         ("import_audio", serde_json::json!({"path": secret})),
-        ("save_session", serde_json::json!({"path": work.join("saved.scraft").to_str().unwrap()})),
-        ("save_session", serde_json::json!({"path": elsewhere.join("saved.scraft").to_str().unwrap()})),
+        ("save_session", serde_json::json!({"path": work.join("saved.free-sound").to_str().unwrap()})),
+        ("save_session", serde_json::json!({"path": elsewhere.join("saved.free-sound").to_str().unwrap()})),
         ("bounce_mix", serde_json::json!({"path": elsewhere.join("mix.wav").to_str().unwrap()})),
     ];
     let (success, stderr, replies) = mcp_session(&[&read_flag, "--automation-write-root", work_s], &calls);
@@ -102,12 +102,12 @@ fn mcp_automation_roots_confine_the_server() {
     assert_eq!(replies[1]["result"]["isError"], true);
     assert!(text(&replies[1]).contains("outside the read root"), "{}", text(&replies[1]));
     assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
-    assert!(work.join("saved.scraft").exists());
+    assert!(work.join("saved.free-sound").exists());
     assert_eq!(replies[3]["result"]["isError"], true);
     assert!(text(&replies[3]).contains("outside the write root"), "{}", text(&replies[3]));
     assert_eq!(replies[4]["result"]["isError"], true);
     assert!(text(&replies[4]).contains("outside the write root"), "{}", text(&replies[4]));
-    assert!(!elsewhere.join("saved.scraft").exists() && !elsewhere.join("mix.wav").exists());
+    assert!(!elsewhere.join("saved.free-sound").exists() && !elsewhere.join("mix.wav").exists());
 
     // A root left out grants none of its access.
     let (_, _, replies) = mcp_session(&[&read_flag], &calls[2..3]);
@@ -180,14 +180,14 @@ fn a_bare_save_session_name_lands_in_the_working_directory_inside_the_roots() {
     let calls = [
         ("new_session", serde_json::json!({"name": "t", "sample_rate": 48000})),
         ("execute", serde_json::json!({"command": "track.new", "params": {"kind": "audio", "name": "Tone", "format": "mono"}})),
-        ("save_session", serde_json::json!({"path": "t.scraft"})),
+        ("save_session", serde_json::json!({"path": "t.free-sound"})),
     ];
     let (success, stderr, replies) = mcp_session_in(Some(&work), &["--automation-read-root", work_s, "--automation-write-root", work_s], &calls);
     assert!(success, "{stderr}");
     for reply in &replies {
         assert_eq!(reply["result"]["isError"], false, "{reply}");
     }
-    assert!(work.join("t.scraft").is_file());
+    assert!(work.join("t.free-sound").is_file());
     let _ = std::fs::remove_dir_all(work);
 }
 

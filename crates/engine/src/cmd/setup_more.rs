@@ -717,7 +717,7 @@ mod tests {
     fn import_session_data_brings_tracks_and_audio() {
         let dir = std::env::temp_dir().join(format!("sc-import-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("donor.scraft").to_string_lossy().into_owned();
+        let path = dir.join("donor.free-sound").to_string_lossy().into_owned();
         let mut donor = crate::demo::demo_engine();
         crate::io::save_session(&mut donor, &path).unwrap();
         let mut e = Engine::default();
@@ -736,7 +736,7 @@ mod tests {
     fn import_session_data_brings_auto_rename_schemes_under_new_keys() {
         let dir = std::env::temp_dir().join(format!("sc-import-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("donor.scraft").to_string_lossy().into_owned();
+        let path = dir.join("donor.free-sound").to_string_lossy().into_owned();
         let mut donor = crate::demo::demo_engine();
         let kick: Vec<_> = donor.session().track_by_name("Kick").unwrap().clips().iter().map(|c| c.id.0).collect();
         donor.execute("clip.auto_rename", &json!({"clips": kick, "name": "Hit", "number": 5})).unwrap();
@@ -766,7 +766,7 @@ mod tests {
         let mut donor = Engine::default();
         donor.execute("track.new", &json!({"count": 1, "name": "Pads", "kind": "instrument"})).unwrap();
         donor.execute("mix.sampler_load", &json!({"track": "Pads", "path": wav.to_string_lossy()})).unwrap();
-        let path = dir.join("donor.scraft").to_string_lossy().into_owned();
+        let path = dir.join("donor.free-sound").to_string_lossy().into_owned();
         crate::io::save_session(&mut donor, &path).unwrap();
         let mut e = crate::demo::demo_engine();
         e.execute("file.import_session_data", &json!({"path": path, "tracks": ["Pads"]})).unwrap();

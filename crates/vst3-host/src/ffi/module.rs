@@ -308,6 +308,9 @@ fn register_exit_hook() {
 impl Bundle {
     /// Loads (once per path, then cached for the life of the process) a `.vst3`.
     pub fn load(path: &Path) -> Result<Arc<Bundle>, Vst3Error> {
+        if !soundcraft_dsp::hosting::allowed() {
+            return Err(Vst3Error::Load(path.display().to_string(), "third-party plugins are off".into()));
+        }
         let mut cache = loaded().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, b)) = cache.iter().find(|(p, _)| p == path) {
             return Ok(b.clone());
@@ -325,6 +328,7 @@ impl Bundle {
         };
         let b = Arc::new(b);
         cache.push((path.to_path_buf(), b.clone()));
+        soundcraft_dsp::hosting::note_loaded();
         // After every new module, so that the exits run before its static destructors.
         register_exit_hook();
         Ok(b)

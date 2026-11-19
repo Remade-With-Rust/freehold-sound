@@ -136,9 +136,9 @@ fn rotation_keeps_the_previous_logs_and_starts_an_empty_file() {
         std::fs::write(&path, format!("run {run}")).expect("write");
     }
     assert_eq!(read(&dir.join(LOG_FILE)), "run 4");
-    assert_eq!(read(&dir.join("soundcraft.1.log")), "run 3");
-    assert_eq!(read(&dir.join("soundcraft.2.log")), "run 2");
-    assert!(!dir.join("soundcraft.3.log").exists(), "only {KEEP} old logs are kept");
+    assert_eq!(read(&dir.join("freehold-sound.1.log")), "run 3");
+    assert_eq!(read(&dir.join("freehold-sound.2.log")), "run 2");
+    assert!(!dir.join("freehold-sound.3.log").exists(), "only {KEEP} old logs are kept");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -225,7 +225,7 @@ fn the_file_stops_at_its_size_cap_with_one_note() {
 fn the_logger_filters_records_and_writes_them_to_the_attached_file() {
     let dir = temp_dir("logger");
     let logger = AppLogger::new(Filter::parse(DEFAULT_FILTER), false);
-    record(&logger, log::Level::Info, "soundcraft", "SoundCraft starting");
+    record(&logger, log::Level::Info, "soundcraft", "Freehold Sound starting");
     record(&logger, log::Level::Info, "wgpu_core::device", "too chatty");
     let path = logger.attach_dir(&dir).expect("attach");
     assert_eq!(path, dir.join(LOG_FILE));
@@ -234,14 +234,14 @@ fn the_logger_filters_records_and_writes_them_to_the_attached_file() {
     let text = read(&path);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert!(lines.first().is_some_and(|l| l.contains(" INFO  [") && l.ends_with("soundcraft: SoundCraft starting")), "{text}");
+    assert!(lines.first().is_some_and(|l| l.contains(" INFO  [") && l.ends_with("soundcraft: Freehold Sound starting")), "{text}");
     assert!(lines.get(1).is_some_and(|l| l.ends_with("wgpu_hal::vulkan: a real warning")), "{text}");
     assert!(logger.enabled(&log::Metadata::builder().level(log::Level::Info).target("soundcraft_engine").build()));
     assert!(!logger.enabled(&log::Metadata::builder().level(log::Level::Info).target("naga").build()));
     // A second launch rotates: the first log becomes `.1`.
     let second = AppLogger::new(Filter::parse(DEFAULT_FILTER), false);
     assert_eq!(second.attach_dir(&dir).expect("attach again"), dir.join(LOG_FILE));
-    assert_eq!(read(&dir.join("soundcraft.1.log")), text);
+    assert_eq!(read(&dir.join("freehold-sound.1.log")), text);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

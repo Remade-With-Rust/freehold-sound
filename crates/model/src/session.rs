@@ -8,16 +8,33 @@ use crate::{
 use soundcraft_time::{FrameRate, GridScale, GridValue, Range, SampleRate, Samples, TempoMap, TimeFormat};
 
 /// Native session file extension.
-pub const SESSION_EXTENSION: &str = "scraft";
+pub const SESSION_EXTENSION: &str = "free-sound";
+
+/// The extension SoundCraft and Freehold Sound -1 saved sessions under. Still opened, never written
+/// unless a person names a file that way.
+pub const OLD_SESSION_EXTENSION: &str = "scraft";
+
+/// A session's extension, new or old, in any case.
+pub fn is_session_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case(SESSION_EXTENSION) || ext.eq_ignore_ascii_case(OLD_SESSION_EXTENSION)
+}
+
+/// Where Save writes a session opened from `path`: the same name under the new extension when it was
+/// the old one and that name is free, else `path` itself. The old file is never changed.
+pub fn save_path_for(path: &std::path::Path) -> std::path::PathBuf {
+    let old = path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|x| x.eq_ignore_ascii_case(OLD_SESSION_EXTENSION));
+    let new = path.with_extension(SESSION_EXTENSION);
+    if old && !new.exists() { new } else { path.to_path_buf() }
+}
 
 /// `EditState::values` key holding the feet+frames reading of sample 0, in frames.
 pub const FEET_FRAMES_START: &str = "feet_frames.start";
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SessionError {
-    #[error("not a SoundCraft session: {0}")]
+    #[error("not a Freehold Sound session: {0}")]
     Format(String),
-    #[error("session file version {0} is newer than this SoundCraft supports")]
+    #[error("session file version {0} is newer than this Freehold Sound supports")]
     Version(u32),
     #[error("{0}")]
     Invalid(String),

@@ -105,9 +105,9 @@ impl SoundApp {
         self.panic_rev = self.engine.revision;
         let saved = self.engine.is_dirty() && self.write_autosave();
         self.ui.status = if saved {
-            "SoundCraft hit an internal error (see the log). Your changes were autosaved: save them, then restart SoundCraft.".into()
+            "Freehold Sound hit an internal error (see the log). Your changes were autosaved: save them, then restart Freehold Sound.".into()
         } else {
-            "SoundCraft hit an internal error (see the log). Restart SoundCraft to be safe.".into()
+            "Freehold Sound hit an internal error (see the log). Restart Freehold Sound to be safe.".into()
         };
     }
 
@@ -140,7 +140,7 @@ impl SoundApp {
         for d in std::fs::read_dir(dir).ok()?.flatten() {
             for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
                 let p = f.path();
-                if p.extension().and_then(std::ffi::OsStr::to_str) == Some("scraft")
+                if p.extension().and_then(std::ffi::OsStr::to_str).is_some_and(soundcraft_model::is_session_extension)
                     && let Ok(m) = f.metadata().and_then(|m| m.modified())
                     && best.as_ref().is_none_or(|(t, _)| m > *t)
                 {
