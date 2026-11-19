@@ -29,6 +29,7 @@ rff-format-ogg.workspace = true
 rff-format-wav.workspace = true
 rff-format-aiff.workspace = true
 rff-format-caf.workspace = true
+rff-format-mp3.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

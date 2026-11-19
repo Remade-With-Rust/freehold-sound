@@ -50,25 +50,27 @@ proptest = "1"
 # FLAC, MP1/MP2/MP3, AAC, Opus, Vorbis (rusty_vorbis, through rff-codec-vorbis), IMA ADPCM, and
 # through the rff codec registry PCM, A-law/µ-law, MS/IMA ADPCM, ALAC and Opus with more than two
 # channels; demuxed by the rff MP4 / Matroska / Ogg / WAV / AIFF / CAF readers. The rff-* crates
-# move together (0.6.2 is remade_ffmpeg_rs#125, which replaced symphonia).
+# move together (0.6.2 is remade_ffmpeg_rs#125, which replaced symphonia; 0.6.3 reads what -3
+# covered in house code: MPEG and FLAC in CAF, AIFF-C spellings, EXTENSIBLE GUIDs).
 rusty_flac = "0.2.2"
 rusty_mp3 = "1.1.0"
 rusty_aac = "2.0"
 rusty-opus = "1.2.0"
 rusty_esp_audio-core = "0.1.2"
-rff-core = "0.6.2"
-rff-codec = "0.6.2"
-rff-codec-vorbis = "0.6.2"
-rff-codec-pcm = "0.6.2"
-rff-codec-alac = "0.6.2"
-rff-codec-opus = "0.3.16"
-rff-format = "0.6.2"
-rff-format-mp4 = "0.6.2"
-rff-format-mkv = "0.6.2"
-rff-format-ogg = "0.6.2"
-rff-format-wav = "0.6.2"
-rff-format-aiff = "0.6.2"
-rff-format-caf = "0.6.2"
+rff-core = "0.6.3"
+rff-codec = "0.6.3"
+rff-codec-vorbis = "0.6.3"
+rff-codec-pcm = "0.6.3"
+rff-codec-alac = "0.6.3"
+rff-codec-opus = "0.3.17"
+rff-format = "0.6.3"
+rff-format-mp4 = "0.6.3"
+rff-format-mkv = "0.6.3"
+rff-format-ogg = "0.6.3"
+rff-format-wav = "0.6.3"
+rff-format-aiff = "0.6.3"
+rff-format-caf = "0.6.3"
+rff-format-mp3 = "0.6.3"
 rustfft = "6"
 # Session bundles (one file holding a session and its audio, for the browser): stored entries only.
 zip = { version = "9", default-features = false }

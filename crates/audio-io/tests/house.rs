@@ -273,3 +273,75 @@ fn mpeg_audio_in_caf_decodes_like_the_raw_stream() {
     assert_eq!((info.format, info.sample_rate), (FileFormat::Caf, 24_000));
     assert_eq!(buf, raw);
 }
+
+#[test]
+fn one_whole_mpeg_frame_before_a_cut_off_one_decodes() {
+    // tone.mp2: three 192-byte MPEG-2 Layer II frames; cut inside the second, as a file truncated
+    // at 60%. The whole first frame decodes (1152 samples), as symphonia read it.
+    let mp2 = fixture("tone.mp2");
+    let (_, whole) = decode(&mp2, None).unwrap();
+    let (info, cut) = decode(&mp2[..192 + 153], None).unwrap();
+    assert_eq!((info.format, info.sample_rate, cut.frames()), (FileFormat::Mp3, 24_000, 1152));
+    assert_eq!(cut.channels[0], whole.channels[0][..1152]);
+}
+
+/// A CAF holding `frames` (FLAC frames, `fpp` samples each) under `desc` `flac`, with `cookie`.
+fn flac_caf(cookie: &[u8], frames: &[&[u8]], fpp: u32, channels: u32, rate: f64) -> Vec<u8> {
+    let mut caf = b"caff\0\x01\0\0desc".to_vec();
+    caf.extend_from_slice(&32i64.to_be_bytes());
+    caf.extend_from_slice(&rate.to_be_bytes());
+    caf.extend_from_slice(b"flac");
+    for v in [0u32, 0, fpp, channels, 0] {
+        caf.extend_from_slice(&v.to_be_bytes());
+    }
+    caf.extend_from_slice(b"kuki");
+    caf.extend_from_slice(&(cookie.len() as i64).to_be_bytes());
+    caf.extend_from_slice(cookie);
+    // The packet table: sizes as BER varints.
+    let mut table = [&(frames.len() as i64).to_be_bytes()[..], &(frames.len() as i64 * i64::from(fpp)).to_be_bytes(), &[0; 8]].concat();
+    for f in frames {
+        let mut n = f.len();
+        let mut v = vec![(n & 0x7F) as u8];
+        n >>= 7;
+        while n > 0 {
+            v.insert(0, 0x80 | (n & 0x7F) as u8);
+            n >>= 7;
+        }
+        table.extend_from_slice(&v);
+    }
+    caf.extend_from_slice(b"pakt");
+    caf.extend_from_slice(&(table.len() as i64).to_be_bytes());
+    caf.extend_from_slice(&table);
+    let data = frames.concat();
+    caf.extend_from_slice(b"data");
+    caf.extend_from_slice(&(4 + data.len() as i64).to_be_bytes());
+    caf.extend_from_slice(&[0; 4]);
+    caf.extend_from_slice(&data);
+    caf
+}
+
+#[test]
+fn flac_in_caf_decodes_like_the_flac_file() {
+    // Three 4096-sample frames (the encoder's fixed block size), stereo 16-bit.
+    let n = 3 * 4096;
+    let buf = AudioBuffer { sample_rate: 44_100, channels: (0..2).map(|c| (0..n).map(|i| ((i * (c + 3)) as f32 * 0.01).sin() * 0.5).collect()).collect() };
+    let flac = encode(&buf, &EncodeOptions { format: FileFormat::Flac, bit_depth: BitDepth::Int16, ..EncodeOptions::default() }).unwrap();
+    let (_, want) = decode(&flac, None).unwrap();
+    // The metadata blocks after `fLaC` (STREAMINFO is the only one, and the last), then the frames:
+    // each starts with the fixed-blocksize sync and its frame number (< 128: one byte).
+    let si_end = 4 + 4 + 34;
+    assert_eq!(flac[4] & 0x7F, 0);
+    let starts: Vec<usize> = (0..3u8).map(|k| (si_end..flac.len() - 4).find(|&p| flac[p] == 0xFF && flac[p + 1] == 0xF8 && flac[p + 4] == k && (k > 0 || p == si_end)).unwrap()).collect();
+    let frames: Vec<&[u8]> = (0..3).map(|k| &flac[starts[k]..*starts.get(k + 1).unwrap_or(&flac.len())]).collect();
+    let blocks = &flac[4..si_end];
+    let mut dfla = (12 + blocks.len() as u32).to_be_bytes().to_vec();
+    dfla.extend_from_slice(b"dfLa\0\0\0\0");
+    dfla.extend_from_slice(blocks);
+    // The cookie openings `rff-format-caf` takes: a `dfLa` box, a `fLaC` marker, bare blocks.
+    for cookie in [dfla, [&b"fLaC"[..], blocks].concat(), blocks.to_vec()] {
+        let caf = flac_caf(&cookie, &frames, 4096, 2, 44_100.0);
+        let (info, got) = decode(&caf, None).unwrap();
+        assert_eq!((info.format, info.sample_format, info.sample_rate, info.channels), (FileFormat::Caf, SampleFormat::Int16, 44_100, 2));
+        assert_eq!(got, want);
+    }
+}

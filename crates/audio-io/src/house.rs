@@ -13,7 +13,7 @@
 //!   G.711 A-law/µ-law, Microsoft ADPCM and IMA ADPCM (WAV, `ima4`), and ALAC (`rff-codec-alac`).
 //!
 //! Containers: `rff-format-mp4`, `-mkv`, `-ogg`, `-wav` (the WAV codecs the native reader
-//! doesn't take), `-aiff` (compressed AIFF-C) and `-caf`.
+//! doesn't take), `-aiff` (compressed AIFF-C), `-caf`, and `-mp3` (framing raw Layer I/II).
 //!
 //! [`route`] picks the reader from the first bytes; [`scan`] looks further, within 1 MiB, for a
 //! file whose format marker isn't at the start (junk or a false frame sync before it). The results
@@ -196,11 +196,6 @@ enum Kind {
         bounds: Option<OggBounds>,
     },
     Ima,
-    /// Raw MPEG audio frames in `b[start..end]` (a CAF data chunk), untrimmed.
-    MpegIn {
-        start: usize,
-        end: usize,
-    },
 }
 
 fn malformed(e: impl std::fmt::Display) -> AudioError {
@@ -306,6 +301,16 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
         Route::Mp3(at) => {
             let s = b.get(at..).unwrap_or_default();
             let h = mpeg_header(s).ok_or_else(|| AudioError::Malformed("no MPEG audio frame".into()))?;
+            // Layer I and II (no Xing frame, no trims) are framed by `rff-format-mp3` and decoded a
+            // frame at a time: rusty_mp3 fed the bytes whole gives nothing for one whole frame
+            // followed by a cut-off one, and the demuxer delivers that frame. A stream the demuxer
+            // finds no frame in is fed whole, as before.
+            if h.layer != 3
+                && let Ok((demux, stream)) = demux_first_audio(s, "mp2")
+            {
+                let info = info(format_of(CodecId::Mp3, detected), SampleFormat::Compressed, h.sample_rate, h.channels, 0)?;
+                return Ok(Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } });
+            }
             let frame = s.get(..h.frame_len.min(s.len())).unwrap_or_default();
             // A leading Xing/Info or VBRI frame (Layer III only), which rusty_mp3 decodes as one
             // frame of silence, is dropped, then the stream is trimmed by the LAME tag and to the
@@ -361,19 +366,17 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
         }
         Route::Wav => {
             crate::wav::check_info(b, 0)?;
-            if !wav_extensible_guid_known(b) {
-                return Err(AudioError::Unsupported("a WAVE_FORMAT_EXTENSIBLE sub-format GUID that is not a standard one".into()));
-            }
+            // `rff-format-wav` refuses a WAVE_FORMAT_EXTENSIBLE sub-format GUID outside the two
+            // families that carry a format tag (KSDATAFORMAT and Ambisonic B-format).
             let (demux, stream) = demux_first_audio(b, "wav")?;
             // The length is counted by decoding (the native reader takes the WAVs that state it).
             let info = info(detected, stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
             Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
         }
         Route::Aiff => {
-            // `rff-format-aiff` takes the compression types in the case Apple writes them; a
-            // spelling it doesn't (`none`, `SOWT`, `23ni`, ...) is handed to it as the one it does.
-            let compat = aiff_compat(b);
-            let (demux, stream) = demux_first_audio(compat.as_deref().unwrap_or(b), "aiff")?;
+            // `rff-format-aiff` takes the compression types in any case, and `23ni`/`42ni` as
+            // little-endian 32/24-bit PCM, as symphonia did.
+            let (demux, stream) = demux_first_audio(b, "aiff")?;
             // The samples decide the length, as the demuxer reads them: COMM's frame count when it
             // agrees with them.
             let info = info(detected, stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
@@ -381,16 +384,8 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
         }
         Route::Caf => {
             crate::caf::check(b, 0)?;
-            // MPEG audio in CAF (`.mp1`/`.mp2`/`.mp3`), which `rff-format-caf` doesn't read: the data
-            // chunk is the MPEG frames back to back, so rusty_mp3 takes it whole, with no trims
-            // (as symphonia read it).
-            if let Some((start, end)) = caf_mpeg_data(b) {
-                let s = b.get(start..end).unwrap_or_default();
-                let at = (0..s.len().min(MAX_PREFIX_SCAN)).find(|&p| synced_frame(s.get(p..).unwrap_or_default()) || mpeg_header(s.get(p..).unwrap_or_default()).is_some());
-                let h = at.and_then(|p| mpeg_header(s.get(p..)?)).ok_or_else(|| AudioError::Malformed("CAF MPEG data without an MPEG frame".into()))?;
-                let info = info(detected, SampleFormat::Compressed, h.sample_rate, h.channels, 0)?;
-                return Ok(Head { info, kind: Kind::MpegIn { start, end } });
-            }
+            // MPEG audio (`.mp1`/`.mp2`/`.mp3`) comes one packet per frame, FLAC with the cookie's
+            // STREAMINFO, like every other CAF codec.
             let (demux, stream) = demux_first_audio(b, "caf")?;
             check_packet_frames(&stream)?;
             // Decoded whole: `pakt` priming and remainder frames are not trimmed. The header length
@@ -447,82 +442,6 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
     })
 }
 
-/// Whether a WAV's `fmt ` chunk, if it is WAVE_FORMAT_EXTENSIBLE, names its sub-format with the
-/// standard GUID (the KSDATAFORMAT base or the Ambisonic one) around its format code. The WAV
-/// demuxer goes by the format code alone; a GUID that only starts like PCM is refused, as before.
-fn wav_extensible_guid_known(b: &[u8]) -> bool {
-    const BASE: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
-    const AMBISONIC: [u8; 14] = [0, 0, 0x21, 0x07, 0xD3, 0x11, 0x86, 0x44, 0xC8, 0xC1, 0xCA, 0, 0, 0];
-    let mut pos = 12usize;
-    while let (Some(id), Some(len)) = (b.get(pos..pos + 4), le_u32(b, pos + 4)) {
-        let body = pos + 8;
-        if id == b"fmt " {
-            if crate::pcm::le_u16(b, body) != Some(0xFFFE) {
-                return true;
-            }
-            return b.get(body + 26..body + 40).is_some_and(|tail| tail == BASE || tail == AMBISONIC);
-        }
-        let Some(next) = usize::try_from(len).ok().and_then(|n| body.checked_add(n + (n & 1))) else { return true };
-        pos = next;
-    }
-    true
-}
-
-/// The audio bytes of a CAF whose `desc` names MPEG audio (`.mp1`, `.mp2`, `.mp3`): the `data`
-/// chunk after its edit count, to the chunk's end (or the file's, for a size of -1).
-fn caf_mpeg_data(b: &[u8]) -> Option<(usize, usize)> {
-    // `caff`, version, flags, then `desc` (size 32): sample rate (f64), then the format ID.
-    if b.get(8..12) != Some(b"desc") || !matches!(b.get(28..32), Some(b".mp1" | b".mp2" | b".mp3")) {
-        return None;
-    }
-    let mut pos = 8usize;
-    while let (Some(kind), Some(size)) = (b.get(pos..pos + 4), crate::pcm::be_u64(b, pos + 4)) {
-        let body = pos + 12;
-        if kind == b"data" {
-            let start = body.checked_add(4)?.min(b.len());
-            let end = if size == u64::MAX { b.len() } else { usize::try_from(size).ok().and_then(|n| body.checked_add(n)).map_or(b.len(), |e| e.min(b.len())) };
-            return Some((start, end.max(start)));
-        }
-        pos = usize::try_from(size).ok().and_then(|n| body.checked_add(n))?;
-    }
-    None
-}
-
-/// An AIFF-C whose compression type `rff-format-aiff` takes under another spelling, with that
-/// spelling: `none` and the upper-case forms symphonia accepted (`NONE`, `TWOS`, `SOWT`, `RAW `,
-/// `IN24`, `IN32`), and `23ni` (32-bit little-endian), which is `sowt` at 32 bits. `None` when the
-/// file needs nothing.
-fn aiff_compat(b: &[u8]) -> Option<Vec<u8>> {
-    if b.get(8..12) != Some(b"AIFC") {
-        return None;
-    }
-    let mut pos = 12usize;
-    while let (Some(kind), Some(len)) = (b.get(pos..pos + 4), be_u32(b, pos + 4)) {
-        if kind == b"COMM" {
-            // channels (2), frames (4), sample size (2), rate (10), then the compression type.
-            let at = pos + 8 + 18;
-            let tag: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
-            let bits = be_u16(b, pos + 8 + 6)?;
-            let to: &[u8; 4] = match &tag {
-                b"none" => b"NONE",
-                b"TWOS" => b"twos",
-                b"SOWT" => b"sowt",
-                b"RAW " => b"raw ",
-                b"IN24" => b"in24",
-                b"IN32" => b"in32",
-                b"23ni" | b"23NI" if bits == 32 => b"sowt",
-                _ => return None,
-            };
-            let mut out = b.to_vec();
-            out.get_mut(at..at + 4)?.copy_from_slice(to);
-            return Some(out);
-        }
-        let len = usize::try_from(len).ok()?;
-        pos = pos.checked_add(8 + len + (len & 1))?;
-    }
-    None
-}
-
 /// The first audio stream of the container `name`, with its demuxer positioned after the header.
 fn demux_first_audio(b: &[u8], name: &str) -> Result<(Box<dyn Demuxer>, Stream)> {
     let mut formats = FormatRegistry::new();
@@ -532,6 +451,7 @@ fn demux_first_audio(b: &[u8], name: &str) -> Result<(Box<dyn Demuxer>, Stream)>
     rff_format_wav::register(&mut formats);
     rff_format_aiff::register(&mut formats);
     rff_format_caf::register(&mut formats);
+    rff_format_mp3::register(&mut formats);
     let input = Box::new(Cursor::new(b.to_vec()));
     let mut demux = if name == "mp4" { formats.open_demuxer_seekable(name, input) } else { formats.open_demuxer(name, input) }.map_err(rff_err)?;
     let streams = demux.read_header().map_err(rff_err)?;
@@ -569,12 +489,6 @@ fn run(b: &[u8], head: Head, count_only: bool) -> Result<(AudioInfo, AudioBuffer
         }
         Kind::Adts { at } => decode_adts(b, at, &mut sink)?,
         Kind::Ima => decode_ima(b, &mut sink)?,
-        Kind::MpegIn { start, end } => {
-            if !count_only && declared > MAX_DECODE_SAMPLES {
-                return Err(AudioError::TooLarge(format!("{declared} samples exceeds the decode limit")));
-            }
-            decode_mp3(b.get(start..end).unwrap_or_default(), &mut sink)?;
-        }
         Kind::Demuxed { demux, stream, bounds } => {
             // Room for the samples: the end granule of an Ogg stream, 1024 per packet of AAC in MP4.
             let expected = bounds
