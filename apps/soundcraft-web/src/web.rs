@@ -49,7 +49,7 @@ pub fn start() {
         if let Some(el) = document.get_element_by_id(LOADING_ID) {
             match result {
                 Ok(()) => el.remove(),
-                Err(e) => el.set_inner_html(&format!("<p>SoundCraft failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>")),
+                Err(e) => el.set_inner_html(&format!("<p>Freehold Sound failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>")),
             }
         }
     });
@@ -67,7 +67,7 @@ enum Purpose {
     Midi,
 }
 
-const SESSION_EXTS: &[&str] = &[io::BUNDLE_EXTENSION, soundcraft_model::SESSION_EXTENSION];
+const SESSION_EXTS: &[&str] = &[io::BUNDLE_EXTENSION, soundcraft_model::SESSION_EXTENSION, io::OLD_BUNDLE_EXTENSION, soundcraft_model::OLD_SESSION_EXTENSION];
 const MIDI_EXTS: &[&str] = &["mid", "midi", "smf"];
 
 impl Purpose {
@@ -95,7 +95,7 @@ impl Purpose {
 
     fn filter(self) -> (&'static str, Vec<&'static str>) {
         match self {
-            Self::Session => ("SoundCraft Session", SESSION_EXTS.to_vec()),
+            Self::Session => ("Freehold Sound Session", SESSION_EXTS.to_vec()),
             Self::Audio => ("Audio", FileFormat::readable_extensions()),
             Self::Midi => ("MIDI", MIDI_EXTS.to_vec()),
         }
@@ -229,11 +229,11 @@ fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
     let opts = web_sys::BlobPropertyBag::new();
     let ext = name.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase());
     opts.set_type(match ext.as_deref() {
-        Some("scraftz") => "application/zip",
+        Some("free-soundz" | "scraftz") => "application/zip",
         Some("mid" | "midi") => "audio/midi",
         Some("svg") => "image/svg+xml",
         Some("txt") => "text/plain",
-        Some("json" | "scraft") => "application/json",
+        Some("json" | "free-sound" | "scraft") => "application/json",
         Some("musicxml") => "application/vnd.recordare.musicxml+xml",
         ext => ext.and_then(FileFormat::from_extension).map_or("application/octet-stream", FileFormat::mime_type),
     });
