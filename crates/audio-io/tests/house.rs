@@ -227,3 +227,49 @@ fn mpeg_layer_1_and_2_decode() {
     assert_eq!((info.sample_rate, mp1.frames()), (32_000, 4 * 384));
     assert!(mp1.channels[0].iter().all(|&x| x == 0.0));
 }
+
+/// An AIFF-C with `samples` (16-bit big-endian, or 32-bit little-endian for `23ni`) under `comp`.
+fn aifc(comp: &[u8; 4], bits: u16, data: &[u8], frames: u32) -> Vec<u8> {
+    let mut comm = [&1u16.to_be_bytes()[..], &frames.to_be_bytes(), &bits.to_be_bytes()].concat();
+    comm.extend_from_slice(&[0x40, 0x0B, 0xFA, 0, 0, 0, 0, 0, 0, 0]); // 8000 Hz, 80-bit extended
+    comm.extend_from_slice(comp);
+    comm.extend_from_slice(&[0, 0]);
+    let ssnd = [&[0u8; 8][..], data].concat();
+    let body = [&b"AIFC"[..], b"COMM", &(comm.len() as u32).to_be_bytes(), &comm, b"SSND", &(ssnd.len() as u32).to_be_bytes(), &ssnd].concat();
+    [&b"FORM"[..], &(body.len() as u32).to_be_bytes(), &body].concat()
+}
+
+#[test]
+fn aifc_spellings_symphonia_took_still_decode() {
+    let be16: Vec<u8> = [16_384i16, -8_192].iter().flat_map(|v| v.to_be_bytes()).collect();
+    let (info, buf) = decode(&aifc(b"none", 16, &be16, 2), None).unwrap();
+    assert_eq!((info.format, info.sample_rate, buf.channels[0].clone()), (FileFormat::Aiff, 8_000, vec![0.5, -0.25]));
+    let le32: Vec<u8> = [1i32 << 30, -(1 << 29)].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let (_, buf) = decode(&aifc(b"23ni", 32, &le32, 2), None).unwrap();
+    assert_eq!(buf.channels[0], vec![0.5, -0.25]);
+}
+
+#[test]
+fn mpeg_audio_in_caf_decodes_like_the_raw_stream() {
+    // tone.mp2: three 192-byte MPEG-2 Layer II frames of 1152 samples.
+    let mp2 = fixture("tone.mp2");
+    let (_, raw) = decode(&mp2, None).unwrap();
+    let mut caf = b"caff\0\x01\0\0desc".to_vec();
+    caf.extend_from_slice(&32i64.to_be_bytes());
+    caf.extend_from_slice(&24_000f64.to_be_bytes());
+    caf.extend_from_slice(b".mp2");
+    for v in [0u32, 0, 1152, 1, 0] {
+        caf.extend_from_slice(&v.to_be_bytes());
+    }
+    let table = [&3i64.to_be_bytes()[..], &3456i64.to_be_bytes(), &[0; 8], &[0x81, 0x40, 0x81, 0x40, 0x81, 0x40]].concat();
+    caf.extend_from_slice(b"pakt");
+    caf.extend_from_slice(&(table.len() as i64).to_be_bytes());
+    caf.extend_from_slice(&table);
+    caf.extend_from_slice(b"data");
+    caf.extend_from_slice(&(4 + mp2.len() as i64).to_be_bytes());
+    caf.extend_from_slice(&[0; 4]);
+    caf.extend_from_slice(&mp2);
+    let (info, buf) = decode(&caf, None).unwrap();
+    assert_eq!((info.format, info.sample_rate), (FileFormat::Caf, 24_000));
+    assert_eq!(buf, raw);
+}
