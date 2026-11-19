@@ -356,6 +356,9 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
         }
         Route::Wav => {
             crate::wav::check_info(b, 0)?;
+            if !wav_extensible_guid_known(b) {
+                return Err(AudioError::Unsupported("a WAVE_FORMAT_EXTENSIBLE sub-format GUID that is not a standard one".into()));
+            }
             let (demux, stream) = demux_first_audio(b, "wav")?;
             // The length is counted by decoding (the native reader takes the WAVs that state it).
             let info = info(detected, stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
@@ -424,6 +427,27 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
             Head { info, kind: Kind::Ima }
         }
     })
+}
+
+/// Whether a WAV's `fmt ` chunk, if it is WAVE_FORMAT_EXTENSIBLE, names its sub-format with the
+/// standard GUID (the KSDATAFORMAT base or the Ambisonic one) around its format code. The WAV
+/// demuxer goes by the format code alone; a GUID that only starts like PCM is refused, as before.
+fn wav_extensible_guid_known(b: &[u8]) -> bool {
+    const BASE: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
+    const AMBISONIC: [u8; 14] = [0, 0, 0x21, 0x07, 0xD3, 0x11, 0x86, 0x44, 0xC8, 0xC1, 0xCA, 0, 0, 0];
+    let mut pos = 12usize;
+    while let (Some(id), Some(len)) = (b.get(pos..pos + 4), le_u32(b, pos + 4)) {
+        let body = pos + 8;
+        if id == b"fmt " {
+            if crate::pcm::le_u16(b, body) != Some(0xFFFE) {
+                return true;
+            }
+            return b.get(body + 26..body + 40).is_some_and(|tail| tail == BASE || tail == AMBISONIC);
+        }
+        let Some(next) = usize::try_from(len).ok().and_then(|n| body.checked_add(n + (n & 1))) else { return true };
+        pos = next;
+    }
+    true
 }
 
 /// The first audio stream of the container `name`, with its demuxer positioned after the header.

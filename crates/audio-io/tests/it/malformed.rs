@@ -267,7 +267,9 @@ fn matroska_sizes_beyond_the_file_are_errors_not_aborts() {
     let track = ebml(&[0xAE], track.len() as u64, &track);
     let block = ebml(&[0x1F, 0x43, 0xB6, 0x75], u64::MAX, &[ebml(&[0xE7], 1, &[0]), ebml(&[0xA3], huge, &[0x81, 0, 0, 0x80])].concat());
     let cluster = segment([info, ebml(&[0x16, 0x54, 0xAE, 0x6B], track.len() as u64, &track), block].concat());
-    let out_of_file = |r: Result<_, AudioError>| matches!(r, Err(AudioError::Malformed(m)) if m.contains("end of file"));
+    // symphonia said "end of file"; the rff Matroska reader stops at the end of the data it has
+    // and finds no complete track. Either way a malformed file, not an abort.
+    let out_of_file = |r: Result<_, AudioError>| matches!(r, Err(AudioError::Malformed(_)));
     for hint in [None, Some("mkv"), Some("wav")] {
         assert!(probe(&reported, hint).is_err(), "{hint:?}");
         assert!(decode(&reported, hint).is_err(), "{hint:?}");
