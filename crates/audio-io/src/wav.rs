@@ -26,7 +26,7 @@ pub(crate) struct WavLayout {
 pub(crate) enum WavParse {
     /// A PCM / float layout we decode natively.
     Native(WavLayout),
-    /// A valid WAV whose codec we hand to symphonia (ADPCM, A-law, ...).
+    /// A valid WAV whose codec the native reader doesn't take (ADPCM, A-law, ...): `house` reads it.
     Foreign { bwf: Option<BwfInfo> },
 }
 
@@ -98,9 +98,10 @@ fn parse_bext(c: &[u8]) -> Option<BwfInfo> {
     })
 }
 
-/// Refuse the WAVE file at `at`, which symphonia reads (A-law, ADPCM, ...), if an INFO entry
-/// claims more bytes than the file holds: symphonia allocates each entry's length. Chunks are
-/// walked where symphonia reads them: after the bytes a chunk's parser used, not its length.
+/// Refuse the WAVE file at `at` that `house` reads (A-law, ADPCM, ...) if an INFO entry claims
+/// more bytes than the file holds. A size check kept from when symphonia read these files (it
+/// allocated each entry's length); chunks are walked as it walked them: after the bytes a chunk's
+/// parser used, not its length.
 pub(crate) fn check_info(b: &[u8], at: usize) -> Result<()> {
     if tag(b, at + 8) != Some(*b"WAVE") {
         return Ok(());
@@ -125,7 +126,7 @@ pub(crate) fn check_info(b: &[u8], at: usize) -> Result<()> {
     Ok(())
 }
 
-/// The bytes symphonia reads of a `fmt ` chunk: some formats' parsers go by their own extra size.
+/// The bytes a `fmt ` chunk's parser reads: some formats' parsers go by their own extra size.
 fn fmt_used(b: &[u8], body: usize, len: usize) -> usize {
     match le_u16(b, body) {
         Some(2 | 6 | 7 | 0x11) => le_u16(b, body + 16).map_or(len, |extra| 18 + usize::from(extra)),
@@ -134,8 +135,8 @@ fn fmt_used(b: &[u8], body: usize, len: usize) -> usize {
     }
 }
 
-/// Check the INFO entries in the `len` bytes from `start`; returns the bytes symphonia reads of
-/// them, with the pad it reads after an odd entry.
+/// Check the INFO entries in the `len` bytes from `start`; returns the bytes read of them, with the
+/// pad after an odd entry.
 fn info_entries(b: &[u8], start: usize, len: usize) -> Result<usize> {
     let mut used = 0;
     while used + 8 <= len {

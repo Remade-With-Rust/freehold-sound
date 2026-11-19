@@ -230,10 +230,10 @@ fn ebml_header() -> Vec<u8> {
     ebml(&[0x1A, 0x45, 0xDF, 0xA3], doc_type.len() as u64, &doc_type)
 }
 
-/// #878: symphonia's Matroska reader takes element sizes from the file. With symphonia 0.5 a size
-/// far beyond the file was allocated up front and aborted the process (no `catch_unwind` can catch
-/// an allocation failure); since 0.6 such reads grow with the data actually read. Keep it that way
-/// for the header, for codec data and for block frames.
+/// #878: a Matroska reader takes element sizes from the file. With symphonia 0.5 a size far beyond
+/// the file was allocated up front and aborted the process (no `catch_unwind` can catch an
+/// allocation failure). Reads must grow with the data actually read: for the header, for codec
+/// data and for block frames.
 #[test]
 fn matroska_sizes_beyond_the_file_are_errors_not_aborts() {
     let huge = 1u64 << 47;
@@ -355,7 +355,7 @@ fn mp4_sizes_beyond_the_file_are_errors_not_aborts() {
 
 #[test]
 fn atoms_running_past_their_parent_are_walked_once() {
-    // Each moov holds a trak that runs to the end of the file; symphonia stops after the first.
+    // Each moov holds a trak that runs to the end of the file; the walk stops after the first.
     let unit = atom(b"moov", &[&u32::MAX.to_be_bytes()[..], b"trak"].concat());
     let f = [atom(b"ftyp", b"M4A \0\0\0\0M4A isom"), unit.repeat(1 << 18)].concat();
     assert!(decode(&f, None).is_err());
@@ -415,11 +415,9 @@ fn a_valid_mp3_with_incidental_container_magic_still_probes() {
     assert_eq!((info.format, info.sample_rate, info.channels), (FileFormat::Mp3, 44_100, 2));
 }
 
-/// Symphonia 0.6's CAF/FLAC/MP4 `Scoreable` implementations are unconditional
-/// (`Supported(255)`), so a container magic before the first audio frame *is* the reader the probe
-/// selects; there is no API to ask the probe to skip it. The preflight must therefore keep
-/// refusing an oversized CAF cookie instead of ignoring the marker and playing the MPEG frames
-/// behind it (which would also let a real malformed container bypass the size guard).
+/// A container magic before the first audio frame is the reader the scan selects, so its size
+/// checks apply: an oversized CAF cookie is refused, not skipped to play the MPEG frames behind it
+/// (which would let a real malformed container bypass the size guard).
 #[test]
 fn a_container_marker_before_the_first_audio_frame_is_the_probed_candidate() {
     let mut frame = vec![0u8; 417];
@@ -439,9 +437,8 @@ fn a_container_marker_before_the_first_audio_frame_is_the_probed_candidate() {
     assert_eq!((info.format, info.sample_rate, info.channels), (FileFormat::Mp3, 44_100, 2));
 }
 
-/// More false `0xFFEx` pairs than the preflight's scoring budget must not make a later container
-/// magic inside the valid audio payload authoritative. Past the cap the scan is unchecked and the
-/// probe selects the MPEG reader at the first real frame.
+/// Many false `0xFFEx` pairs must not make a later container magic inside the valid audio payload
+/// authoritative: the scan stops at the first real (confirmed) frame.
 #[test]
 fn an_exhausted_audio_score_budget_does_not_reject_the_mp3_behind_it() {
     let mut frame = vec![0u8; 417];
@@ -461,19 +458,21 @@ fn an_exhausted_audio_score_budget_does_not_reject_the_mp3_behind_it() {
     assert_eq!(decoded.frames, buf.frames() as u64);
 }
 
-/// Past the score budget the preflight does not run, so if the probe then selects a container
-/// whose reader allocates from sizes in the file, the post-probe refusal still applies.
+/// False frame syncs before a FLAC stream don't hide it: a sync counts only when the next frame
+/// header confirms it, so the scan reaches the FLAC marker, and the FLAC reader (with its own
+/// size checks) reads it. (With symphonia, a budget of 256 scored candidates ran out first and the
+/// file was refused.)
 #[test]
-fn a_container_selected_without_its_size_check_is_refused() {
+fn a_flac_behind_false_syncs_is_found() {
     let flac = small(FileFormat::Flac, BitDepth::Int16, 1);
-    // Exactly the cap of false candidates, then one more that the reader rejects (invalid
-    // bit-rate), so the preflight stops unchecked before reaching the FLAC marker behind it.
     let mut false_syncs: Vec<u8> = (0..256).flat_map(|_| [0xFFu8, 0xE2]).collect();
     false_syncs.extend_from_slice(&[0xFF, 0xFB, 0xF0, 0x00]);
     let f = [false_syncs, flac].concat();
     assert_eq!(detect_format(&f, None), FileFormat::Mp3);
-    assert!(matches!(probe(&f, None), Err(AudioError::Malformed(m)) if m.contains("was not size-checked")));
-    assert!(matches!(decode(&f, None), Err(AudioError::Malformed(m)) if m.contains("was not size-checked")));
+    let info = probe(&f, None).expect("the FLAC behind the false syncs");
+    assert_eq!((info.format, info.channels, info.frames), (FileFormat::Flac, 1, 300));
+    let (info, buf) = decode(&f, None).expect("the FLAC behind the false syncs");
+    assert_eq!((info.format, buf.frames()), (FileFormat::Flac, 300));
 }
 
 /// A zero-frame FLAC after arbitrary bytes or ID3 tags is still detected and reported as an empty stream, not a
@@ -611,7 +610,7 @@ fn a_wave_behind_another_riff_form_is_checked() {
 }
 
 #[test]
-fn wav_info_entries_are_found_where_symphonia_reads_them() {
+fn wav_info_entries_are_found_where_their_parser_reads_them() {
     let list = [&b"LIST"[..], &0x7fff_fffcu32.to_le_bytes(), b"INFO", b"INAM", &0x7fff_fff0u32.to_le_bytes(), b"hi"].concat();
     let alaw = |extra: u16| (b"fmt ", [fmt(6, 1, 8_000, 8), extra.to_le_bytes().to_vec()].concat());
     // A-law's extra bytes are read past its chunk; an odd list is padded twice.
@@ -657,7 +656,7 @@ fn hand_built_wav_variants() {
     assert!(decode(&riff(&[(b"data", vec![0; 4])]), None).is_err());
     // Short fmt chunk.
     assert!(decode(&riff(&[(b"fmt ", vec![1, 0, 1]), (b"data", vec![0; 4])]), None).is_err());
-    // Unknown codec tag goes to symphonia and fails cleanly.
+    // An unknown codec tag goes to the WAV demuxer and fails cleanly.
     let wav = riff(&[(b"fmt ", fmt(0x1234, 1, 8_000, 16)), (b"data", vec![0; 4])]);
     assert!(decode(&wav, None).is_err());
 }
@@ -733,18 +732,16 @@ fn garbage_in_compressed_containers_errors() {
     assert!(decode(&[], None).is_err());
 }
 
-/// A marker that passes its container check must not let the probe select a different container
-/// without its own checks: the reader is refused when the probed format disagrees.
+/// After junk, the first format marker decides the reader, whatever the extension hint names, and
+/// that reader's own checks apply: no second container is read on the strength of another one's
+/// checks. (With symphonia, the hint chose which marker was size-checked and a probe that picked
+/// the other one was refused.)
 #[test]
-fn a_probed_container_that_disagrees_with_the_checked_marker_is_refused() {
-    // The junk byte hides both magics, so the hint picks the marker: the FLAC is checked, but the
-    // probe reads the WAVE before it.
+fn after_junk_the_first_format_marker_decides() {
     let bytes = [vec![0], small(FileFormat::Wav, BitDepth::Int24, 2), small(FileFormat::Flac, BitDepth::Int24, 2)].concat();
-    match decode(&bytes, Some("flac")) {
-        Err(AudioError::Malformed(message)) => assert!(message.contains("probed container"), "unexpected message: {message}"),
-        Err(other) => panic!("unexpected error kind: {other:?}"),
-        Ok(_) => panic!("the mismatched container must be refused"),
-    }
+    let (info, buf) = decode(&bytes, Some("flac")).expect("the WAVE, the first marker");
+    assert_eq!((info.format, info.sample_format, info.channels, buf.frames()), (FileFormat::Wav, SampleFormat::Int24, 2, 300));
+    assert_eq!(probe(&bytes, Some("flac")).expect("probe").format, FileFormat::Wav);
 }
 
 proptest! {

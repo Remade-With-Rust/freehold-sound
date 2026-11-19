@@ -1,5 +1,5 @@
 //! The Remade With Rust decode path (`house`): files built with the house encoders route to it,
-//! decode to the right length and values, and survive damage the way symphonia's path did.
+//! decode to the right length and values, and survive damage the way the old symphonia path did.
 
 use soundcraft_audio_io::{AudioBuffer, BitDepth, EncodeOptions, FileFormat, SampleFormat, decode, encode, probe};
 
@@ -181,4 +181,49 @@ fn an_ogg_vorbis_page_failing_its_crc_is_dropped_without_a_burst() {
     // The damaged bytes are never decoded as audio. The dropped packet leaves a seam where two
     // windowed blocks overlap without their partners, at most twice the tone's peak.
     assert!(peak(&buf) < 2.0 * peak(&clean), "{} vs {}", peak(&buf), peak(&clean));
+}
+
+/// The formats symphonia used to read for Sound come from the house readers now.
+fn fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+#[test]
+fn pcm_in_caf_and_matroska_is_sample_exact() {
+    // All three fixtures hold the same 0.1 s of 16-bit PCM at 8 kHz (see fixtures/README.md); the
+    // AIFF-C one is read by the native reader.
+    let (caf_info, caf) = decode(&fixture("tone.caf"), None).unwrap();
+    let (mkv_info, mkv) = decode(&fixture("tone.mkv"), None).unwrap();
+    let (_, aifc) = decode(&fixture("tone.aifc"), None).unwrap();
+    assert_eq!((caf_info.format, caf_info.sample_format, caf.frames()), (FileFormat::Caf, SampleFormat::Int16, 800));
+    assert_eq!((mkv_info.sample_format, mkv.frames()), (SampleFormat::Int16, 800));
+    assert_eq!(caf, aifc);
+    assert_eq!(mkv, aifc);
+}
+
+#[test]
+fn g711_wav_decodes_by_the_table() {
+    let wav = |tag: u16, data: &[u8]| {
+        let fmt = [&tag.to_le_bytes()[..], &1u16.to_le_bytes(), &8_000u32.to_le_bytes(), &8_000u32.to_le_bytes(), &1u16.to_le_bytes(), &8u16.to_le_bytes(), &0u16.to_le_bytes()].concat();
+        let body = [&b"WAVE"[..], b"fmt ", &(fmt.len() as u32).to_le_bytes(), &fmt, b"data", &(data.len() as u32).to_le_bytes(), data].concat();
+        [&b"RIFF"[..], &(body.len() as u32).to_le_bytes(), &body].concat()
+    };
+    // A-law 0xD5 / 0x55 are +8 / -8; µ-law 0xFF is 0, 0x80 / 0x00 are +32124 / -32124 (G.711).
+    let (info, alaw) = decode(&wav(6, &[0xD5, 0x55]), None).unwrap();
+    assert_eq!((info.format, info.sample_format), (FileFormat::Wav, SampleFormat::Compressed));
+    assert_eq!(alaw.channels[0], vec![8.0 / 32_768.0, -8.0 / 32_768.0]);
+    let (_, mulaw) = decode(&wav(7, &[0xFF, 0x80, 0x00]), None).unwrap();
+    assert_eq!(mulaw.channels[0], vec![0.0, 32_124.0 / 32_768.0, -32_124.0 / 32_768.0]);
+}
+
+#[test]
+fn mpeg_layer_1_and_2_decode() {
+    let (info, mp2) = decode(&fixture("tone.mp2"), None).unwrap();
+    assert_eq!((info.format, info.sample_rate, info.channels), (FileFormat::Mp3, 24_000, 1));
+    assert!(mp2.frames() >= 2_400, "{}", mp2.frames());
+    // Four silent Layer I frames of 384 samples.
+    let (info, mp1) = decode(&fixture("silence.mp1"), None).unwrap();
+    assert_eq!((info.sample_rate, mp1.frames()), (32_000, 4 * 384));
+    assert!(mp1.channels[0].iter().all(|&x| x == 0.0));
 }

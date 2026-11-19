@@ -1,91 +1,147 @@
-//! Decoding with the Remade With Rust codecs, for the formats they cover:
+//! Decoding every compressed format with the Remade With Rust codecs:
 //!
-//! * FLAC: `rusty_flac`;
-//! * MP3 (MPEG-1/2/2.5 Layer III): `rusty_mp3`;
-//! * AAC in ADTS, MP4/M4A and Matroska: `rusty_aac` (MP4 demuxed by `rff-format-mp4`);
-//! * Opus in Ogg and Matroska/WebM: `rusty-opus` (symphonia has no Opus decoder);
+//! * FLAC: `rusty_flac` (native, and per packet in MP4, Matroska and Ogg);
+//! * MPEG audio Layer I, II and III (MPEG-1/2/2.5), raw or in MP4 and Matroska: `rusty_mp3`;
+//! * AAC in ADTS, MP4/M4A, Matroska and CAF: `rusty_aac`;
+//! * Opus in Ogg and Matroska/WebM: `rusty-opus`, and through `rff-codec-opus` for more than two
+//!   channels (mapping families 1 and 255);
 //! * Vorbis in Ogg and Matroska/WebM: `rusty_vorbis`, through `rff-codec-vorbis`, which outputs
 //!   what FFmpeg's decoder does: `f32`, more than two channels in WAV order, and an Ogg stream
 //!   trimmed to its final granule position;
-//! * IMA ADPCM in WAV: `rusty_esp_audio-core`.
+//! * IMA ADPCM in WAV: `rusty_esp_audio-core`;
+//! * through the rff codec registry: PCM (`rff-codec-pcm`) in MP4/MOV, Matroska, CAF and AIFF-C,
+//!   G.711 A-law/µ-law, Microsoft ADPCM and IMA ADPCM (WAV, `ima4`), and ALAC (`rff-codec-alac`).
 //!
-//! [`route`] decides which files come here. Everything else stays on symphonia (`symph`): ALAC,
-//! CAF, MP1/MP2, MS ADPCM, A-law/µ-law and other compressed WAV and AIFF-C, FLAC in Ogg, AAC in
-//! CAF, MP3 in MP4, Opus with more than two channels, and any covered format whose first frame
-//! isn't where these readers expect it or that a house decoder rejects.
+//! Containers: `rff-format-mp4`, `-mkv`, `-ogg`, `-wav` (the WAV codecs the native reader
+//! doesn't take), `-aiff` (compressed AIFF-C) and `-caf`.
 //!
-//! The results follow symphonia's (`symph`) conventions, so a file decodes to the same samples
-//! either way: planar `f32` at full scale, non-finite samples as 0, MP3 trimmed by its LAME tag and
-//! Xing frame count, the same `AudioInfo` fields and the same limits. Vorbis is the exception: it
-//! follows FFmpeg (WAV channel order, the Ogg end trim and Matroska's DiscardPadding, Ogg pages
-//! failing their CRC dropped), where symphonia kept Vorbis order and the encoder's end padding.
-//! Decoders are third-party-free Rust, but a panic inside one still becomes an error.
+//! [`route`] picks the reader from the first bytes; [`scan`] looks further, within 1 MiB, for a
+//! file whose format marker isn't at the start (junk or a false frame sync before it). The results
+//! keep the conventions Sound had when symphonia decoded some of these, so a file decodes to the
+//! samples it did: planar `f32` at full scale, non-finite samples as 0, MP3 trimmed by its LAME tag
+//! and Xing frame count, no MP4 edit-list, Matroska CodecDelay or CAF `pakt` trims, the same
+//! `AudioInfo` fields and the same limits. Vorbis follows FFmpeg (WAV channel order, the Ogg end
+//! trim and Matroska's DiscardPadding, Ogg pages failing their CRC dropped). AIFF-C takes its
+//! length from the samples (COMM's count when they agree). Decoders are third-party-free Rust, but
+//! a panic inside one still becomes an error.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use rff_core::{CodecId, Error as RffError, Frame, MediaType, Packet, SampleFormat as RffSampleFormat};
+use rff_core::{AudioFrame, CodecId, Error as RffError, Frame, MediaType, Packet, SampleFormat as RffSampleFormat};
 use rff_format::{Demuxer, FormatRegistry, Stream};
 
 use crate::pcm::{MAX_DECODE_SAMPLES, be_u16, be_u32, le_u32, le_u64};
 use crate::{AudioBuffer, AudioError, AudioInfo, FileFormat, Result, SampleFormat};
 
-/// Container and codec of a file the house decoders read.
+/// Container and codec of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
     /// FLAC whose `fLaC` marker is at this offset (after an ID3v2 tag, if any).
     Flac(usize),
-    /// MPEG audio Layer III whose first frame is at this offset.
+    /// MPEG audio (Layer I, II or III) whose first frame is at this offset.
     Mp3(usize),
     /// Raw AAC in ADTS frames from this offset.
     Adts(usize),
-    /// AAC in MP4 / M4A.
+    /// MP4 / M4A / MOV: AAC, MP3 (and Layer I/II under the same object types), PCM, FLAC or ALAC.
     Mp4,
-    /// FLAC, MP3, AAC, Vorbis or Opus in Matroska / WebM.
+    /// FLAC, MPEG audio, AAC, Vorbis, Opus, PCM or ALAC in Matroska / WebM.
     Matroska,
     /// Vorbis in Ogg.
     OggVorbis,
     /// Opus in Ogg.
     OggOpus,
-    /// IMA ADPCM in WAV.
+    /// FLAC in Ogg (the `0x7F FLAC` mapping).
+    OggFlac,
+    /// IMA ADPCM in WAV that `rusty_esp_audio-core` reads.
     ImaWav,
+    /// Any other WAV the native reader doesn't take (A-law, µ-law, MS ADPCM, other IMA layouts, ...).
+    Wav,
+    /// Compressed AIFF-C (`alaw`, `ulaw`, `ima4`, `in24`, `in32`, `raw `, ...).
+    Aiff,
+    /// Core Audio Format.
+    Caf,
 }
 
 impl Route {
     /// Chosen only because the bytes look like a frame header. Junk can look like one too, so a
-    /// file routed this way that gives no audio goes to symphonia, which looks further for a format
+    /// file routed this way that gives no audio is looked at further ([`scan`]) for a format
     /// marker (a false sync in front of a FLAC stream, for example).
     pub(crate) fn found_by_sync(self) -> bool {
         matches!(self, Route::Mp3(_) | Route::Adts(_))
     }
 }
 
-/// Which house reader handles `b`, or `None` for symphonia.
+/// Which reader handles `b`, judged from its first bytes (after any ID3v2 tag), or `None` when they
+/// name no format; then [`scan`] looks further.
 pub(crate) fn route(b: &[u8]) -> Option<Route> {
     let at = crate::id3v2_len(b).filter(|&n| n < b.len()).unwrap_or(0);
     let s = b.get(at..)?;
     if s.starts_with(b"fLaC") {
         return Some(Route::Flac(at));
     }
-    if at == 0 {
-        if s.starts_with(b"OggS") {
-            return ogg_codec(s);
-        }
-        if s.get(4..8) == Some(b"ftyp") {
-            return mp4_is_aac(s).then_some(Route::Mp4);
-        }
-        if s.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-            return Some(Route::Matroska);
-        }
-        if s.starts_with(b"RIFF") {
-            return is_ima_wav(s).then_some(Route::ImaWav);
-        }
+    if at == 0
+        && let Some(r) = container_route(s)
+    {
+        return Some(r);
     }
     if rusty_aac::is_adts(s) && rusty_aac::parse_adts(s).is_ok() {
         return Some(Route::Adts(at));
     }
-    let h = mpeg_header(s)?;
-    (h.layer == 3).then_some(Route::Mp3(at))
+    mpeg_header(s).map(|_| Route::Mp3(at))
+}
+
+/// The container whose marker starts `s`, if any.
+fn container_route(s: &[u8]) -> Option<Route> {
+    if s.starts_with(b"OggS") {
+        return ogg_codec(s);
+    }
+    if s.get(4..8) == Some(b"ftyp") {
+        return Some(Route::Mp4);
+    }
+    if s.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Some(Route::Matroska);
+    }
+    if crate::wav::is_wav(s) {
+        return Some(if is_ima_wav(s) { Route::ImaWav } else { Route::Wav });
+    }
+    if crate::aiff::is_aiff(s) {
+        return Some(Route::Aiff);
+    }
+    if s.starts_with(b"caff") {
+        return Some(Route::Caf);
+    }
+    None
+}
+
+/// How far [`scan`] looks for a format marker.
+const MAX_PREFIX_SCAN: usize = 1 << 20;
+
+/// The first offset at or after `from`, within 1 MiB, where a format starts: a container or FLAC
+/// marker, or an MPEG audio / ADTS frame whose next frame header follows it (or that ends the file
+/// exactly). A lone sync pair is not enough, so junk that only looks like a frame header doesn't
+/// stop the scan before a real marker behind it. A RIFF form other than WAVE is stepped over.
+pub(crate) fn scan(b: &[u8], from: usize) -> Option<usize> {
+    let end = b.len().min(from.saturating_add(MAX_PREFIX_SCAN));
+    (from..end).find(|&p| {
+        let s = b.get(p..).unwrap_or_default();
+        s.starts_with(b"fLaC") || container_route(s).is_some() || (s.first() == Some(&0xFF) && synced_frame(s))
+    })
+}
+
+/// Whether `s` starts with an MPEG audio or ADTS frame that the next frame header confirms.
+fn synced_frame(s: &[u8]) -> bool {
+    if rusty_aac::is_adts(s)
+        && let Ok(h) = rusty_aac::parse_adts(s)
+    {
+        let len = h.frame_length;
+        return len >= 7 && (len == s.len() || s.get(len..).is_some_and(|n| rusty_aac::is_adts(n) && rusty_aac::parse_adts(n).is_ok()));
+    }
+    let Some(h) = mpeg_header(s) else { return false };
+    if h.frame_len == 0 {
+        return false; // free format: nothing to confirm it by
+    }
+    h.frame_len == s.len() || s.get(h.frame_len..).and_then(mpeg_header).is_some_and(|n| n.layer == h.layer && n.sample_rate == h.sample_rate)
 }
 
 /// Run `f`, turning a panic inside a decoder into an error.
@@ -94,25 +150,23 @@ fn guarded<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// The header information of a file: what [`probe`] reports, with `frames` 0 when the header
-/// doesn't say (then the file is decoded to count them, as symphonia does).
-pub(crate) fn probe(b: &[u8], route: Route, detected: FileFormat) -> Option<Result<AudioInfo>> {
+/// doesn't say (then the file is decoded to count them).
+pub(crate) fn probe(b: &[u8], route: Route, detected: FileFormat) -> Result<AudioInfo> {
     guarded(|| {
-        let Some(head) = open(b, route, detected)? else { return Ok(None) };
+        let head = open(b, route, detected)?;
         if head.info.frames > 0 && head.info.channels > 0 {
-            return Ok(Some(head.info));
+            return Ok(head.info);
         }
-        Ok(run(b, head, true)?.map(|(info, _)| info))
+        Ok(run(b, head, true)?.0)
     })
-    .transpose()
 }
 
-/// Decode the whole file, or `None` when it turns out to hold a codec the house decoders lack.
-pub(crate) fn decode(b: &[u8], route: Route, detected: FileFormat) -> Option<Result<(AudioInfo, AudioBuffer)>> {
+/// Decode the whole file.
+pub(crate) fn decode(b: &[u8], route: Route, detected: FileFormat) -> Result<(AudioInfo, AudioBuffer)> {
     guarded(|| {
-        let Some(head) = open(b, route, detected)? else { return Ok(None) };
+        let head = open(b, route, detected)?;
         run(b, head, false)
     })
-    .transpose()
 }
 
 /// A file opened for decoding: its header info and what decodes it.
@@ -122,7 +176,7 @@ struct Head {
 }
 
 enum Kind {
-    /// A FLAC stream without audio frames, which symphonia's reader refused (see `flac`).
+    /// A FLAC stream without audio frames (see `flac::empty_stream_info`).
     Empty,
     Flac {
         at: usize,
@@ -152,22 +206,60 @@ fn rff_err(e: RffError) -> AudioError {
     match e {
         RffError::Unsupported(m) => AudioError::Unsupported(m),
         RffError::Unimplemented(m) => AudioError::Unsupported(m.to_string()),
+        RffError::DecoderNotFound(id) => AudioError::Unsupported(format!("no decoder for {id:?} audio")),
         other => AudioError::Malformed(other.to_string()),
     }
 }
 
-/// `detected` unless it is `Other`; then the family of the codec, as `symph` names it.
+/// `detected` unless it is `Other`; then the family of the codec.
 fn format_of(codec: CodecId, detected: FileFormat) -> FileFormat {
     if detected != FileFormat::Other {
         return detected;
     }
     match codec {
         CodecId::Flac => FileFormat::Flac,
-        CodecId::Mp3 => FileFormat::Mp3,
+        CodecId::Mp3 | CodecId::Mp2 | CodecId::Mp1 => FileFormat::Mp3,
         CodecId::Aac => FileFormat::Aac,
+        CodecId::Alac => FileFormat::Alac,
         CodecId::Vorbis => FileFormat::Ogg,
         _ => FileFormat::Other,
     }
+}
+
+/// The most frames a packet may declare: decoders size a packet's output from it, and ALAC takes
+/// its frame length from the file (encoders use 4096).
+const MAX_PACKET_FRAMES: u64 = 1 << 20;
+
+fn long_packets() -> AudioError {
+    AudioError::Malformed("the file declares packets far longer than any codec uses".into())
+}
+
+/// The stored sample format of a stream, from its codec and (PCM) its sample layout. Lossy, G.711
+/// and ADPCM codecs report `Compressed`.
+fn stream_sample_format(s: &Stream) -> SampleFormat {
+    match s.codec_id {
+        CodecId::Pcm => match s.sample_format {
+            Some(RffSampleFormat::U8) => SampleFormat::Int8,
+            Some(RffSampleFormat::S16) => SampleFormat::Int16,
+            Some(RffSampleFormat::S24) => SampleFormat::Int24,
+            Some(RffSampleFormat::S32) => SampleFormat::Int32,
+            Some(RffSampleFormat::F32 | RffSampleFormat::F32Planar) => SampleFormat::Float32,
+            Some(RffSampleFormat::F64) => SampleFormat::Float64,
+            _ => SampleFormat::Compressed,
+        },
+        CodecId::Flac => int_format(flac_bits(&s.extradata).unwrap_or(0)),
+        // ALACSpecificConfig: frame length (4), compatible version (1), bit depth (1).
+        CodecId::Alac => int_format(s.extradata.get(5).map_or(0, |&b| u32::from(b))),
+        _ => SampleFormat::Compressed,
+    }
+}
+
+/// Refuse a stream whose packets declare more frames than any codec uses.
+fn check_packet_frames(s: &Stream) -> Result<()> {
+    if s.codec_id == CodecId::Alac && be_u32(&s.extradata, 0).is_some_and(|n| u64::from(n) > MAX_PACKET_FRAMES) {
+        return Err(long_packets());
+    }
+    Ok(())
 }
 
 /// The stored sample format of a lossless stream of `bits` bits.
@@ -188,13 +280,14 @@ fn info(format: FileFormat, sample_format: SampleFormat, sample_rate: u32, chann
     Ok(AudioInfo { format, sample_format, sample_rate, channels, frames, bwf: None })
 }
 
-/// Read the header, and check what `symph` checked before decoding.
-fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
-    Ok(Some(match route {
+/// Read the header, after the size checks that keep a lying header from costing more than the file
+/// holds (`flac`, `mp4`, `caf`, `wav`).
+fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Head> {
+    Ok(match route {
         Route::Flac(at) => {
             crate::flac::check_metadata(b, at)?;
             if let Some(info) = crate::flac::empty_stream_info(b, at) {
-                return Ok(Some(Head { info, kind: Kind::Empty }));
+                return Ok(Head { info, kind: Kind::Empty });
             }
             if flac_audio_start(b, at).is_none_or(|start| start >= b.len()) {
                 return Err(AudioError::Malformed("FLAC stream without audio frames".into()));
@@ -209,8 +302,9 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
             let s = b.get(at..).unwrap_or_default();
             let h = mpeg_header(s).ok_or_else(|| AudioError::Malformed("no MPEG audio frame".into()))?;
             let frame = s.get(..h.frame_len.min(s.len())).unwrap_or_default();
-            // Symphonia drops a leading Xing/Info or VBRI frame, which rusty_mp3 decodes as one
-            // frame of silence, then trims by the LAME tag and to the frame count the tag gives.
+            // A leading Xing/Info or VBRI frame (Layer III only), which rusty_mp3 decodes as one
+            // frame of silence, is dropped, then the stream is trimmed by the LAME tag and to the
+            // frame count the tag gives, as Sound always read MP3.
             let (frames, skip, keep) = match (xing(frame, &h), vbri_frames(frame, &h)) {
                 (Some(x), _) => {
                     let total = x.frames.map(|n| u64::from(n).saturating_mul(h.spf));
@@ -233,36 +327,79 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
         }
         Route::Mp4 => {
             crate::mp4::check(b, 0)?;
-            let Some((demux, stream)) = demux_first_audio(b, "mp4")? else { return Ok(None) };
-            if stream.codec_id != CodecId::Aac {
-                return Ok(None);
+            if mp4_lpcm_packet_frames(b).is_some_and(|n| u64::from(n) > MAX_PACKET_FRAMES) {
+                return Err(long_packets());
             }
-            // The length is counted by decoding: symphonia's (from the sample table) is the decoded
-            // length, priming included.
-            let info = info(format_of(CodecId::Aac, detected), SampleFormat::Compressed, stream.sample_rate, stream.channels, 0)?;
+            let (demux, stream) = demux_first_audio(b, "mp4")?;
+            check_packet_frames(&stream)?;
+            if !matches!(stream.codec_id, CodecId::Aac | CodecId::Mp3 | CodecId::Mp2 | CodecId::Mp1 | CodecId::Pcm | CodecId::Flac | CodecId::Alac) {
+                return Err(AudioError::Unsupported(format!("{:?} audio in MP4", stream.codec_id)));
+            }
+            // The length is counted by decoding: the decoded length, AAC priming included, with no
+            // edit list applied.
+            let info = info(format_of(stream.codec_id, detected), stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
             Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
         }
         Route::Matroska => {
-            let Some((demux, stream)) = demux_first_audio(b, "matroska")? else { return Ok(None) };
-            let sample_format = match stream.codec_id {
-                CodecId::Flac => int_format(flac_bits(&stream.extradata).unwrap_or(0)),
-                CodecId::Mp3 | CodecId::Aac | CodecId::Vorbis | CodecId::Opus => SampleFormat::Compressed,
-                _ => return Ok(None),
-            };
+            let (demux, stream) = demux_first_audio(b, "matroska")?;
+            check_packet_frames(&stream)?;
+            if !matches!(
+                stream.codec_id,
+                CodecId::Flac | CodecId::Mp3 | CodecId::Mp2 | CodecId::Mp1 | CodecId::Aac | CodecId::Vorbis | CodecId::Opus | CodecId::Pcm | CodecId::Alac
+            ) {
+                return Err(AudioError::Unsupported(format!("{:?} audio in Matroska", stream.codec_id)));
+            }
             let rate = if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate };
-            // The length is counted by decoding: symphonia's matched the decoded length on every file tried.
-            let info = info(format_of(stream.codec_id, detected), sample_format, rate, stream.channels, 0)?;
+            // The length is counted by decoding.
+            let info = info(format_of(stream.codec_id, detected), stream_sample_format(&stream), rate, stream.channels, 0)?;
             Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+        }
+        Route::Wav => {
+            crate::wav::check_info(b, 0)?;
+            let (demux, stream) = demux_first_audio(b, "wav")?;
+            // The length is counted by decoding (the native reader takes the WAVs that state it).
+            let info = info(detected, stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+        }
+        Route::Aiff => {
+            let (demux, stream) = demux_first_audio(b, "aiff")?;
+            // The samples decide the length, as the demuxer reads them: COMM's frame count when it
+            // agrees with them.
+            let info = info(detected, stream_sample_format(&stream), stream.sample_rate, stream.channels, 0)?;
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+        }
+        Route::Caf => {
+            crate::caf::check(b, 0)?;
+            let (demux, stream) = demux_first_audio(b, "caf")?;
+            check_packet_frames(&stream)?;
+            // Decoded whole: `pakt` priming and remainder frames are not trimmed. The header length
+            // is the packet table's valid-frame count (the CAF time base is the sample rate);
+            // without one, the length is counted by decoding.
+            let frames = stream.duration.and_then(|d| u64::try_from(d).ok()).unwrap_or(0);
+            let info = info(format_of(stream.codec_id, detected), stream_sample_format(&stream), stream.sample_rate, stream.channels, frames)?;
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds: None } }
+        }
+        Route::OggFlac => {
+            let (demux, stream) = demux_first_audio(b, "ogg")?;
+            if stream.codec_id != CodecId::Flac {
+                return Err(AudioError::Malformed("Ogg FLAC stream without a FLAC header".into()));
+            }
+            // The Ogg reader trims the last page to its granule position.
+            let headers = ogg_flac_header_packets(b).unwrap_or(2);
+            let bounds = ogg_bounds(b, headers);
+            let frames = bounds.as_ref().and_then(|x| x.last).unwrap_or(0);
+            let info = info(format_of(CodecId::Flac, detected), stream_sample_format(&stream), stream.sample_rate, stream.channels, frames)?;
+            Head { info, kind: Kind::Demuxed { demux, stream: Box::new(stream), bounds } }
         }
         Route::OggOpus | Route::OggVorbis => {
             // Vorbis is read the way FFmpeg reads it: a page cut short by the end of the file is left
             // out. `rff-format-ogg` drops a page that fails its CRC and the packets running through
             // it, and reads on from the next page.
             let b = if route == Route::OggVorbis { b.get(..ogg_whole_len(b)).unwrap_or(b) } else { b };
-            let Some((demux, stream)) = demux_first_audio(b, "ogg")? else { return Ok(None) };
+            let (demux, stream) = demux_first_audio(b, "ogg")?;
             let opus = stream.codec_id == CodecId::Opus;
             if opus != (route == Route::OggOpus) || !matches!(stream.codec_id, CodecId::Opus | CodecId::Vorbis) {
-                return Ok(None);
+                return Err(AudioError::Malformed("the Ogg stream's codec changed after its first page".into()));
             }
             let bounds = ogg_bounds(b, if opus { 2 } else { 3 });
             let rate = if opus { 48_000 } else { stream.sample_rate };
@@ -278,7 +415,7 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
         Route::ImaWav => {
             let (hdr, data) = rusty_esp_audio_core::codec::wav::WavHeader::parse(b).map_err(|e| malformed(format!("{e:?}")))?;
             let rusty_esp_audio_core::codec::wav::WavCodec::ImaAdpcm { sample_rate_hz, channels, block_align, frames_per_block } = hdr.codec else {
-                return Ok(None);
+                return Err(AudioError::Unsupported("not IMA ADPCM".into()));
             };
             let end = data.saturating_add(hdr.data_len as usize).min(b.len());
             let blocks = (end.saturating_sub(data) / usize::from(block_align).max(1)) as u64;
@@ -286,24 +423,30 @@ fn open(b: &[u8], route: Route, detected: FileFormat) -> Result<Option<Head>> {
             let info = info(detected, SampleFormat::Compressed, sample_rate_hz, u16::from(channels), frames)?;
             Head { info, kind: Kind::Ima }
         }
-    }))
+    })
 }
 
 /// The first audio stream of the container `name`, with its demuxer positioned after the header.
-fn demux_first_audio(b: &[u8], name: &str) -> Result<Option<(Box<dyn Demuxer>, Stream)>> {
+fn demux_first_audio(b: &[u8], name: &str) -> Result<(Box<dyn Demuxer>, Stream)> {
     let mut formats = FormatRegistry::new();
     rff_format_mp4::register(&mut formats);
     rff_format_mkv::register(&mut formats);
     rff_format_ogg::register(&mut formats);
+    rff_format_wav::register(&mut formats);
+    rff_format_aiff::register(&mut formats);
+    rff_format_caf::register(&mut formats);
     let input = Box::new(Cursor::new(b.to_vec()));
     let mut demux = if name == "mp4" { formats.open_demuxer_seekable(name, input) } else { formats.open_demuxer(name, input) }.map_err(rff_err)?;
     let streams = demux.read_header().map_err(rff_err)?;
-    let stream = streams.into_iter().find(|s| s.media_type == MediaType::Audio && s.codec_id != CodecId::None);
-    Ok(stream.map(|s| (demux, s)))
+    let stream = streams
+        .into_iter()
+        .find(|s| s.media_type == MediaType::Audio && s.codec_id != CodecId::None)
+        .ok_or_else(|| AudioError::Unsupported("no decodable audio track".into()))?;
+    Ok((demux, stream))
 }
 
 /// Decode (or, when `count_only`, count) the whole stream.
-fn run(b: &[u8], head: Head, count_only: bool) -> Result<Option<(AudioInfo, AudioBuffer)>> {
+fn run(b: &[u8], head: Head, count_only: bool) -> Result<(AudioInfo, AudioBuffer)> {
     let Head { mut info, kind } = head;
     let mut sink = Sink::new(count_only);
     sink.expect(info.frames, b.len());
@@ -311,7 +454,7 @@ fn run(b: &[u8], head: Head, count_only: bool) -> Result<Option<(AudioInfo, Audi
     match kind {
         Kind::Empty => {
             let buf = AudioBuffer::new(info.sample_rate, usize::from(info.channels), 0);
-            return Ok(Some((info, buf)));
+            return Ok((info, buf));
         }
         Kind::Flac { at } => {
             if !count_only && declared > MAX_DECODE_SAMPLES {
@@ -341,16 +484,15 @@ fn run(b: &[u8], head: Head, count_only: bool) -> Result<Option<(AudioInfo, Audi
             if !count_only && declared > MAX_DECODE_SAMPLES {
                 return Err(AudioError::TooLarge(format!("{declared} samples exceeds the decode limit")));
             }
-            let Some(rate) = decode_packets(demux, &stream, bounds.as_ref(), &mut sink)? else { return Ok(None) };
             // HE-AAC decodes at twice the rate the container states.
-            info.sample_rate = rate;
+            info.sample_rate = decode_packets(demux, &stream, bounds.as_ref(), &mut sink)?;
         }
     }
-    sink.finish(info).map(Some)
+    sink.finish(info)
 }
 
 /// Decoded audio as it arrives, planar, after dropping `skip` leading frames and keeping at most
-/// `room` more (the gapless trims symphonia applies per packet).
+/// `room` more (the MP3 and Opus gapless trims, the Ogg end trim).
 struct Sink {
     planar: Vec<Vec<f32>>,
     channels: usize,
@@ -378,7 +520,7 @@ impl Sink {
     }
 
     /// The range of a block of `n` frames to keep, and the bookkeeping for it. The decoded stream is
-    /// authoritative for the channel count, as in `symph`.
+    /// authoritative for the channel count (its first block sets it).
     fn take(&mut self, n: usize, ch: usize) -> Result<Option<(usize, usize)>> {
         if ch == 0 {
             return Ok(None);
@@ -431,8 +573,29 @@ impl Sink {
         Ok(())
     }
 
-    /// Count a packet that failed to decode; `symph` gives up after 1000 of them with nothing
-    /// decoded.
+    /// A frame from an rff decoder, in any sample layout the registry's decoders emit, scaled as
+    /// integer PCM always was here: x / 2^(bits-1), and (x - 128) / 128 for unsigned 8-bit.
+    fn audio(&mut self, a: &AudioFrame) -> Result<()> {
+        let ch = usize::from(a.channels);
+        if a.format == RffSampleFormat::F32Planar {
+            let planes: Vec<Vec<f32>> = a.planes.iter().map(|p| p.as_chunks::<4>().0.iter().map(|&x| f32::from_le_bytes(x)).collect()).collect();
+            let n = planes.iter().map(Vec::len).min().unwrap_or(0);
+            return self.planar(&planes, n, |x| x);
+        }
+        let Some(data) = a.planes.first() else { return Ok(()) };
+        let samples: Vec<f32> = match a.format {
+            RffSampleFormat::F32 => data.as_chunks::<4>().0.iter().map(|&x| f32::from_le_bytes(x)).collect(),
+            RffSampleFormat::F64 => data.as_chunks::<8>().0.iter().map(|&x| f64::from_le_bytes(x) as f32).collect(),
+            RffSampleFormat::S16 => data.as_chunks::<2>().0.iter().map(|&x| f32::from(i16::from_le_bytes(x)) / 32_768.0).collect(),
+            RffSampleFormat::S24 => data.as_chunks::<3>().0.iter().map(|&[x, y, z]| (i32::from_le_bytes([0, x, y, z]) >> 8) as f32 / 8_388_608.0).collect(),
+            RffSampleFormat::S32 => data.as_chunks::<4>().0.iter().map(|&x| i32::from_le_bytes(x) as f32 / 2_147_483_648.0).collect(),
+            RffSampleFormat::U8 => data.iter().map(|&x| (f32::from(x) - 128.0) / 128.0).collect(),
+            other => return self.packet_error(format!("decoder output {} is not audio this reads", other.name())),
+        };
+        self.interleaved(&samples, ch)
+    }
+
+    /// Count a packet that failed to decode; give up after 1000 of them with nothing decoded.
     fn packet_error(&mut self, e: impl std::fmt::Display) -> Result<()> {
         self.errors += 1;
         self.last_error = e.to_string();
@@ -499,7 +662,7 @@ fn flac_scale(bits: u32) -> f32 {
     1.0 / (1u64 << (bits.clamp(1, 32) - 1)) as f32
 }
 
-/// After a frame that fails its checks, carry on as symphonia does: skip it and decode the frames
+/// After a frame that fails its checks, carry on: skip it and decode the frames
 /// after it. The frames are found by their headers (sync code and CRC-8), from the first one at or
 /// after the samples already decoded, and each is decoded on its own behind a copy of STREAMINFO;
 /// a candidate that is really frame data merges into the frame before it.
@@ -652,7 +815,8 @@ fn mpeg_header(b: &[u8]) -> Option<Mpeg> {
         _ => return None,
     };
     let (bitrate, rate) = ((h >> 12) & 0xf, (h >> 10) & 3);
-    if version == 1 || bitrate == 0 || bitrate == 15 || rate == 3 {
+    // Bit-rate index 0 is free format: rusty_mp3 decodes it for Layers I and II, not Layer III.
+    if version == 1 || bitrate == 15 || rate == 3 || (bitrate == 0 && layer == 3) {
         return None;
     }
     let mpeg1 = version == 3;
@@ -666,17 +830,39 @@ fn mpeg_header(b: &[u8]) -> Option<Mpeg> {
         };
     let mono = (h >> 6) & 3 == 3;
     let padding = ((h >> 9) & 1) as usize;
+    const L1_V1: [usize; 15] = [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448];
+    const L2_V1: [usize; 15] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384];
     const L3_V1: [usize; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
-    const L3_V2: [usize; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
-    let kbps = *if mpeg1 { &L3_V1 } else { &L3_V2 }.get(bitrate as usize)?;
-    let frame_len = if mpeg1 { 144_000 * kbps / sample_rate as usize } else { 72_000 * kbps / sample_rate as usize } + padding;
+    const L1_V2: [usize; 15] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256];
+    const L23_V2: [usize; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let table = match (layer, mpeg1) {
+        (1, true) => &L1_V1,
+        (2, true) => &L2_V1,
+        (_, true) => &L3_V1,
+        (1, false) => &L1_V2,
+        _ => &L23_V2,
+    };
+    let kbps = *table.get(bitrate as usize)?;
+    let sr = sample_rate as usize;
+    // Frame length in bytes, header included; 0 for free format, whose length the header doesn't give.
+    let frame_len = match layer {
+        _ if kbps == 0 => 0,
+        1 => (12_000 * kbps / sr + padding) * 4,
+        3 if !mpeg1 => 72_000 * kbps / sr + padding,
+        _ => 144_000 * kbps / sr + padding,
+    };
+    let spf = match layer {
+        1 => 384,
+        3 if !mpeg1 => 576,
+        _ => 1152,
+    };
     Some(Mpeg {
         layer,
         sample_rate,
         channels: if mono { 1 } else { 2 },
         has_crc: (h >> 16) & 1 == 0,
         frame_len,
-        spf: if mpeg1 { 1152 } else { 576 },
+        spf,
         side_info: match (mpeg1, mono) {
             (true, true) => 17,
             (true, false) => 32,
@@ -686,7 +872,7 @@ fn mpeg_header(b: &[u8]) -> Option<Mpeg> {
     })
 }
 
-/// What a Xing/Info frame says, read as symphonia reads it.
+/// What a Xing/Info frame says (read as Sound read it when symphonia decoded MP3).
 struct Xing {
     frames: Option<u32>,
     /// Leading samples to drop: the encoder delay plus the decoder's 529.
@@ -870,14 +1056,8 @@ fn child(b: &[u8], (start, end): (usize, usize), kind: &[u8]) -> Option<(usize, 
     atoms(b, start, end).find(|a| a.0 == kind).map(|(_, s, e)| (s, e))
 }
 
-/// Whether the first sound track of an MP4 is AAC: an `mp4a` sample entry whose decoder config
-/// names an AAC object type. `rff-format-mp4` reads every `mp4a` as AAC, so MP3 in MP4 (and ALAC
-/// and the rest) stays on symphonia.
-fn mp4_is_aac(b: &[u8]) -> bool {
-    mp4_first_sound_entry_is_aac(b).unwrap_or(false)
-}
-
-fn mp4_first_sound_entry_is_aac(b: &[u8]) -> Option<bool> {
+/// The first sample entry of the first sound track of an MP4: (its start, the end of `stsd`).
+fn mp4_first_sound_entry(b: &[u8]) -> Option<(usize, usize)> {
     let moov = child(b, (0, b.len()), b"moov")?;
     for (kind, s, e) in atoms(b, moov.0, moov.1) {
         if kind != b"trak" {
@@ -890,65 +1070,40 @@ fn mp4_first_sound_entry_is_aac(b: &[u8]) -> Option<bool> {
             continue;
         }
         // stsd: version and flags, entry count, then the first sample entry.
-        let entry = child(b, mdia, b"minf").and_then(|m| child(b, m, b"stbl")).and_then(|t| child(b, t, b"stsd")).map(|(s, e)| (s + 8, e));
-        let (at, end) = entry?;
-        if b.get(at + 4..at + 8) != Some(b"mp4a") {
-            return Some(false);
-        }
-        let esds = b.get(at..end)?.windows(4).position(|w| w == b"esds")?;
-        return Some(esds_is_aac(b, at + esds + 4 + 4));
+        return child(b, mdia, b"minf").and_then(|m| child(b, m, b"stbl")).and_then(|t| child(b, t, b"stsd")).map(|(s, e)| (s + 8, e));
     }
     None
 }
 
-/// Whether the `esds` body at `p` (after its version and flags) describes AAC.
-fn esds_is_aac(b: &[u8], mut p: usize) -> bool {
-    // The ES descriptor (tag 3), whose decoder config (tag 4) starts with the object type.
-    let Some(es) = descriptor(b, &mut p, 3) else { return false };
-    let flags = b.get(es + 2).copied().unwrap_or(0);
-    p = es + 3;
-    if flags & 0x80 != 0 {
-        p += 2;
-    }
-    if flags & 0x40 != 0 {
-        p += 1 + b.get(p).map_or(0, |&n| usize::from(n));
-    }
-    if flags & 0x20 != 0 {
-        p += 2;
-    }
-    let Some(dc) = descriptor(b, &mut p, 4) else { return false };
-    matches!(b.get(dc), Some(0x40 | 0x66 | 0x67 | 0x68))
-}
-
-/// The body offset of the descriptor with `tag` at `*p` (sizes are 7 bits per byte).
-fn descriptor(b: &[u8], p: &mut usize, tag: u8) -> Option<usize> {
-    if *b.get(*p)? != tag {
+/// The frames per packet a QuickTime version 2 sound description declares
+/// (`constLPCMFramesPerAudioPacket`), if the first sound entry is one.
+fn mp4_lpcm_packet_frames(b: &[u8]) -> Option<u32> {
+    let (at, _) = mp4_first_sound_entry(b)?;
+    // Entry header (8), reserved (6), data reference (2), then the version.
+    if be_u16(b, at + 16)? != 2 {
         return None;
     }
-    *p += 1;
-    for _ in 0..4 {
-        let x = *b.get(*p)?;
-        *p += 1;
-        if x & 0x80 == 0 {
-            break;
-        }
-    }
-    Some(*p)
+    // After the version 0 fields (36 bytes from the entry's start): struct size, rate (f64),
+    // channels, 0x7F000000, bits, flags, bytes per packet, then frames per packet.
+    be_u32(b, at + 36 + 32)
 }
 
-/// Decode every packet of `stream`; returns the output sample rate, or `None` for a codec the house
-/// decoders lack. (Matroska's DiscardPadding arrives on the packet and the Vorbis decoder applies
-/// it, as FFmpeg does.)
-fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&OggBounds>, sink: &mut Sink) -> Result<Option<u32>> {
-    let Some(mut dec) = PacketDecoder::new(stream)? else { return Ok(None) };
+/// Decode every packet of `stream`; returns the output sample rate. (Matroska's DiscardPadding
+/// arrives on the packet and the Vorbis decoder applies it, as FFmpeg does.)
+fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&OggBounds>, sink: &mut Sink) -> Result<u32> {
+    let mut dec = PacketDecoder::new(stream)?;
     let mut rate = if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate };
     let pre_skip = opus_head(&stream.extradata).map_or(0, |h| u64::from(h.pre_skip));
+    // `rff-codec-opus` (more than two channels) drops the pre-skip and trims the end itself.
+    let own_trims = matches!(dec, PacketDecoder::Registry(_));
     match (stream.codec_id, bounds) {
+        (CodecId::Opus, _) if own_trims => {}
         (CodecId::Opus, Some(bounds)) => {
             sink.skip = pre_skip;
             sink.room = bounds.last.map(|g| g.saturating_sub(pre_skip));
         }
         (CodecId::Opus, None) => sink.skip = pre_skip,
+        (CodecId::Flac, Some(bounds)) => sink.room = bounds.last,
         _ => {}
     }
     loop {
@@ -968,7 +1123,7 @@ fn decode_packets(mut demux: Box<dyn Demuxer>, stream: &Stream, bounds: Option<&
         }
     }
     dec.flush(sink)?;
-    Ok(Some(rate))
+    Ok(rate)
 }
 
 enum PacketDecoder {
@@ -993,6 +1148,28 @@ enum PacketDecoder {
         buf: Vec<f32>,
         gain: f32,
     },
+    /// The decoder the rff codec registry has for the codec: PCM, G.711, ADPCM, ALAC, and Opus
+    /// with more than two channels.
+    Registry(Box<dyn rff_codec::Decoder>),
+}
+
+/// A configured decoder from the rff codec registry.
+fn registry_decoder(stream: &Stream) -> Result<Box<dyn rff_codec::Decoder>> {
+    let mut codecs = rff_codec::CodecRegistry::new();
+    rff_codec_pcm::register(&mut codecs);
+    rff_codec_alac::register(&mut codecs);
+    rff_codec_opus::register(&mut codecs);
+    let mut dec = codecs.find_decoder(stream.codec_id).map_err(rff_err)?;
+    let params = rff_codec::CodecParams {
+        codec_id: stream.codec_id,
+        sample_rate: if stream.codec_id == CodecId::Opus { 48_000 } else { stream.sample_rate },
+        channels: stream.channels,
+        sample_format: stream.sample_format,
+        extradata: stream.extradata.clone(),
+        ..Default::default()
+    };
+    dec.configure(&params).map_err(rff_err)?;
+    Ok(dec)
 }
 
 /// The fields of an `OpusHead` packet that decoding needs.
@@ -1019,15 +1196,16 @@ fn opus_head(b: &[u8]) -> Option<OpusHead> {
 const OPUS_MAX_FRAME: usize = 5760;
 
 impl PacketDecoder {
-    fn new(stream: &Stream) -> Result<Option<Self>> {
-        Ok(Some(match stream.codec_id {
+    fn new(stream: &Stream) -> Result<Self> {
+        Ok(match stream.codec_id {
             CodecId::Flac => {
                 let si = flac_streaminfo(&stream.extradata).ok_or_else(|| AudioError::Malformed("FLAC track without STREAMINFO".into()))?;
                 let bits = flac_bits(&stream.extradata).unwrap_or(16).clamp(1, 32);
                 let prefix = [&b"fLaC\x80\0\0\x22"[..], si].concat();
                 PacketDecoder::Flac { prefix, scratch: Vec::new(), chans: Vec::new(), scale: 1.0 / (1u64 << (bits - 1)) as f32 }
             }
-            CodecId::Mp3 => PacketDecoder::Mp3(Box::default()),
+            // rusty_mp3 decodes all three layers; MP4 labels Layer I/II under its MP3 object types.
+            CodecId::Mp3 | CodecId::Mp2 | CodecId::Mp1 => PacketDecoder::Mp3(Box::default()),
             CodecId::Aac => PacketDecoder::Aac(Box::new(rusty_aac::AacDecoder::with_config_bytes(&stream.extradata).map_err(malformed)?)),
             CodecId::Vorbis => {
                 let mut codecs = rff_codec::CodecRegistry::new();
@@ -1046,16 +1224,20 @@ impl PacketDecoder {
             }
             CodecId::Opus => {
                 let head = opus_head(&stream.extradata).ok_or_else(|| AudioError::Malformed("Opus track without OpusHead".into()))?;
-                if head.channels == 0 || head.channels > 2 || head.mapping > 1 {
-                    return Err(AudioError::Unsupported(format!("{}-channel Opus", head.channels)));
+                if head.channels == 0 {
+                    return Err(AudioError::Malformed("0-channel Opus".into()));
+                }
+                // Multistream (mapping families 1 and 255); families 2 and 3 (ambisonics) are refused.
+                if head.channels > 2 || head.mapping > 1 {
+                    return Ok(PacketDecoder::Registry(registry_decoder(stream)?));
                 }
                 let channels = usize::from(head.channels);
                 let dec = rusty_opus::OpusDecoder::new(48_000, channels).map_err(|e| malformed(format!("Opus: {e}")))?;
                 let gain = if head.gain_q8 == 0 { 1.0 } else { 10f32.powf(f32::from(head.gain_q8) / (20.0 * 256.0)) };
                 PacketDecoder::Opus { dec: Box::new(dec), channels, buf: vec![0.0; OPUS_MAX_FRAME * channels], gain }
             }
-            _ => return Ok(None),
-        }))
+            _ => PacketDecoder::Registry(registry_decoder(stream)?),
+        })
     }
 
     /// Decode one packet into `sink`; returns the output rate when the decoder reports one.
@@ -1122,23 +1304,56 @@ impl PacketDecoder {
                 }
                 Ok(None)
             }
+            PacketDecoder::Registry(dec) => {
+                if let Err(e) = dec.send_packet(packet) {
+                    sink.packet_error(e)?;
+                    return Ok(None);
+                }
+                drain_registry(dec.as_mut(), sink)
+            }
         }
     }
 
     fn flush(&mut self, sink: &mut Sink) -> Result<()> {
-        if let PacketDecoder::Mp3(dec) = self {
-            dec.flush();
-            drain_mp3(dec, sink)?;
+        match self {
+            PacketDecoder::Mp3(dec) => {
+                dec.flush();
+                drain_mp3(dec, sink)
+            }
+            PacketDecoder::Registry(dec) => {
+                dec.flush();
+                drain_registry(dec.as_mut(), sink).map(drop)
+            }
+            _ => Ok(()),
         }
-        Ok(())
+    }
+}
+
+/// Take every frame a registry decoder has ready; returns the last frame's rate.
+fn drain_registry(dec: &mut dyn rff_codec::Decoder, sink: &mut Sink) -> Result<Option<u32>> {
+    let mut rate = None;
+    loop {
+        match dec.receive_frame() {
+            Ok(Frame::Audio(a)) => {
+                sink.audio(&a)?;
+                if a.sample_rate > 0 {
+                    rate = Some(a.sample_rate);
+                }
+            }
+            Ok(_) => {}
+            Err(RffError::Again | RffError::Eof) => return Ok(rate),
+            Err(e) => {
+                sink.packet_error(e)?;
+                return Ok(rate);
+            }
+        }
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Ogg
 
-/// The codec of the first packet of an Ogg file: Opus and Vorbis come here; FLAC and the rest go to
-/// symphonia.
+/// The codec of the first packet of an Ogg file: Opus, Vorbis or FLAC.
 fn ogg_codec(b: &[u8]) -> Option<Route> {
     let segments = usize::from(*b.get(26)?);
     let packet = b.get(27 + segments..)?;
@@ -1146,9 +1361,19 @@ fn ogg_codec(b: &[u8]) -> Option<Route> {
         Some(Route::OggOpus)
     } else if packet.starts_with(b"\x01vorbis") {
         Some(Route::OggVorbis)
+    } else if packet.starts_with(b"\x7fFLAC") {
+        Some(Route::OggFlac)
     } else {
         None
     }
+}
+
+/// The header packets of an Ogg FLAC stream: the mapping's first packet, plus the count it gives
+/// of the metadata packets after it (`None` when it says "unknown").
+fn ogg_flac_header_packets(b: &[u8]) -> Option<usize> {
+    let segments = usize::from(*b.get(26)?);
+    let n = be_u16(b.get(27 + segments..)?, 7)?;
+    (n > 0).then_some(1 + usize::from(n))
 }
 
 /// What the pages of the first logical stream say about its length: the granule position of the

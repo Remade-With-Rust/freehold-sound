@@ -46,26 +46,29 @@ same-file = "1"
 proptest = "1"
 
 # audio
-# The compressed formats the Remade With Rust decoders below don't cover: ALAC, CAF, MP1/MP2,
-# MS ADPCM, A-law/µ-law and other compressed WAV and AIFF-C, FLAC in Ogg, MP3 in MP4, Opus with
-# more than two channels; and the fallback for a covered file a house decoder rejects (Vorbis
-# included, so a Vorbis file symphonia opened still opens).
-symphonia = { version = "0.6", default-features = false, features = ["mp1", "mp2", "mp3", "flac", "vorbis", "ogg", "wav", "pcm", "aiff", "isomp4", "aac", "alac", "adpcm", "caf", "mkv"] }
-# Remade With Rust audio decoders (crates/audio-io/src/house.rs): FLAC, MP3 (Layer III), AAC,
-# Opus, Vorbis (rusty_vorbis, through rff-codec-vorbis), IMA ADPCM, and the MP4 / Matroska / Ogg
-# demuxers. The rff-* crates move together (0.4.0 added `Packet::discard_padding`).
+# Remade With Rust audio decoders (crates/audio-io/src/house.rs) for every compressed format:
+# FLAC, MP1/MP2/MP3, AAC, Opus, Vorbis (rusty_vorbis, through rff-codec-vorbis), IMA ADPCM, and
+# through the rff codec registry PCM, A-law/µ-law, MS/IMA ADPCM, ALAC and Opus with more than two
+# channels; demuxed by the rff MP4 / Matroska / Ogg / WAV / AIFF / CAF readers. The rff-* crates
+# move together (0.6.2 is remade_ffmpeg_rs#125, which replaced symphonia).
 rusty_flac = "0.2.2"
-rusty_mp3 = "1.0.5"
+rusty_mp3 = "1.1.0"
 rusty_aac = "2.0"
-rusty-opus = "1.0.2"
+rusty-opus = "1.2.0"
 rusty_esp_audio-core = "0.1.2"
-rff-core = "0.4.0"
-rff-codec = "0.4.0"
-rff-codec-vorbis = "0.4.0"
-rff-format = "0.4.0"
-rff-format-mp4 = "0.4.0"
-rff-format-mkv = "0.4.0"
-rff-format-ogg = "0.4.0"
+rff-core = "0.6.2"
+rff-codec = "0.6.2"
+rff-codec-vorbis = "0.6.2"
+rff-codec-pcm = "0.6.2"
+rff-codec-alac = "0.6.2"
+rff-codec-opus = "0.3.16"
+rff-format = "0.6.2"
+rff-format-mp4 = "0.6.2"
+rff-format-mkv = "0.6.2"
+rff-format-ogg = "0.6.2"
+rff-format-wav = "0.6.2"
+rff-format-aiff = "0.6.2"
+rff-format-caf = "0.6.2"
 rustfft = "6"
 # Session bundles (one file holding a session and its audio, for the browser): stored entries only.
 zip = { version = "9", default-features = false }

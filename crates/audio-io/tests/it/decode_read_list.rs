@@ -1,4 +1,4 @@
-//! Every extension the format table reads decodes with the compiled-in `symphonia` features.
+//! Every extension the format table reads decodes, with the Remade With Rust decoders alone.
 
 use soundcraft_audio_io::{AudioBuffer, BitDepth, EncodeOptions, FileFormat, decode, encode, probe};
 

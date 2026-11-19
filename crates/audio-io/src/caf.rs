@@ -1,5 +1,7 @@
-//! Size checks on CAF chunks before symphonia reads them: it allocates whatever a magic cookie,
-//! a packet table or a packet claims, and a failed allocation aborts the process.
+//! Size checks on CAF chunks before the CAF reader (`house`) reads them: a magic cookie, packet
+//! table or packet that claims more than the file holds is refused up front. Kept from when
+//! symphonia read CAF (it allocated whatever these claimed, and a failed allocation aborts the
+//! process); the walk still follows the chunks as that reader did.
 
 use crate::pcm::{be_u16, be_u32, be_u64};
 use crate::{AudioError, Result};
@@ -43,9 +45,9 @@ fn chunks(b: &[u8], mut pos: usize) -> Result<()> {
     Ok(())
 }
 
-/// Check a packet table's count and packet sizes; returns the bytes symphonia reads for it, or
-/// None where symphonia stops. It reserves room for every packet before reading any, so a table
-/// it would refuse after that, or that runs past the file, is refused first.
+/// Check a packet table's count and packet sizes; returns the bytes read for it, or None where the
+/// walk stops. A table that runs past the file, or a constant-rate one that lists packets, is
+/// refused.
 fn packet_table(b: &[u8], body: usize, lists_sizes: bool, lists_frames: bool) -> Result<Option<u64>> {
     let valid = |at: usize| be_u64(b, at).filter(|&n| n as i64 >= 0);
     let (Some(packets), Some(_)) = (valid(body), valid(body + 8)) else { return Ok(None) };

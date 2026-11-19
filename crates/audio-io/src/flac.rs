@@ -1,6 +1,6 @@
 //! A small pure-Rust FLAC encoder (RFC 9639): fixed blocksize, independent channels, and per
 //! subframe the cheapest of CONSTANT, VERBATIM or FIXED (orders 0–4) prediction with
-//! partitioned Rice-coded residuals. Decoding is symphonia's, after [`check_metadata`].
+//! partitioned Rice-coded residuals. Decoding is `rusty_flac`'s (`house`), after [`check_metadata`].
 
 use crate::pcm::{Quantizer, be_u32, le_u32, validate_buffer};
 use crate::{AudioBuffer, AudioError, AudioInfo, BitDepth, FileFormat, Result, SampleFormat};
@@ -445,7 +445,8 @@ pub(crate) fn encode(buf: &AudioBuffer, depth: BitDepth, dither: bool) -> Result
 }
 
 /// Refuse the FLAC stream at `at` if a comment or picture field claims more bytes than its
-/// metadata block holds: symphonia allocates each field's length before reading it.
+/// metadata block holds (a check kept from when symphonia read FLAC metadata, allocating each
+/// field's length before reading it).
 pub(crate) fn check_metadata(b: &[u8], at: usize) -> Result<()> {
     let mut pos = at + 4;
     while let Some(head) = be_u32(b, pos) {
@@ -469,8 +470,7 @@ pub(crate) fn check_metadata(b: &[u8], at: usize) -> Result<()> {
 }
 
 /// The info of a FLAC stream with no audio frames at all: STREAMINFO declares 0 samples and
-/// nothing follows the metadata blocks. Symphonia's reader fails on these, as it looks for a first
-/// frame, so the caller answers them itself.
+/// nothing follows the metadata blocks. The caller answers these itself, without a decoder.
 pub(crate) fn empty_stream_info(b: &[u8], at: usize) -> Option<AudioInfo> {
     let mut pos = at.checked_add(4)?;
     let mut first = true;

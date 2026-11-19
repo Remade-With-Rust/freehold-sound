@@ -18,7 +18,7 @@ pub(crate) struct AiffLayout {
 
 pub(crate) enum AiffParse {
     Native(AiffLayout),
-    /// Compressed AIFF-C (ulaw, alaw, ima4, ...): handed to symphonia.
+    /// Compressed AIFF-C (ulaw, alaw, ima4, ...): `house` reads it.
     Foreign,
 }
 

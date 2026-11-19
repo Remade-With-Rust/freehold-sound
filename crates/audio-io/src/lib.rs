@@ -4,9 +4,10 @@
 //!
 //! * [`detect_format`] / [`probe`] / [`decode`] read WAV (PCM 8/16/24/32, float 32/64,
 //!   `WAVE_FORMAT_EXTENSIBLE`, RF64/BW64, BWF `bext`) and AIFF/AIFF-C (big-endian, `sowt`,
-//!   `fl32`/`fl64`) with native readers; FLAC, MP3, AAC (ADTS, MP4, Matroska), Opus and Vorbis
-//!   (Ogg, Matroska) and IMA ADPCM WAV with the Remade With Rust decoders (`house`); and the rest
-//!   (ALAC, CAF, MP1/MP2, MS ADPCM/A-law/µ-law WAV, compressed AIFF-C, ...) through `symphonia`.
+//!   `fl32`/`fl64`) with native readers, and everything else with the Remade With Rust decoders and
+//!   demuxers (`house`): FLAC (native, Ogg, MP4, Matroska), MP1/MP2/MP3, AAC (ADTS, MP4, Matroska,
+//!   CAF), Opus and Vorbis (Ogg, Matroska), ALAC (MP4, CAF, Matroska), PCM in MP4/MOV, Matroska and
+//!   CAF, and the compressed WAV, AIFF-C and CAF codecs (A-law, µ-law, MS and IMA ADPCM, `ima4`).
 //! * [`encode`] writes WAV/BWF (RF64 above 4 GiB), AIFF / AIFF-C `fl32`, and FLAC (built-in
 //!   encoder), with optional TPDF dither.
 //! * [`wav_float_header`] heads a float WAV written while it grows (recording).
@@ -23,7 +24,6 @@ mod house;
 mod mp4;
 mod pcm;
 pub mod peaks;
-mod symph;
 mod wav;
 
 pub use buffer::AudioBuffer;
@@ -63,7 +63,7 @@ pub enum FileFormat {
     Aac,
     Alac,
     Caf,
-    /// Any other container `symphonia` reads: Matroska and WebM by name.
+    /// Any other container: Matroska and WebM by name.
     Other,
 }
 
@@ -295,38 +295,86 @@ fn detect_by_magic(b: &[u8], depth: u32) -> Option<FileFormat> {
     None
 }
 
-/// Whether a house decoder's error should send the file to symphonia instead: anything but a size
-/// limit, so a file symphonia read before still opens.
-fn retry_with_symphonia(e: &AudioError) -> bool {
-    if matches!(e, AudioError::TooLarge(_)) {
-        return false;
-    }
-    log::warn!("house decoder failed ({e}); trying symphonia");
-    true
+/// Where the reader of a file the native WAV/AIFF readers don't take starts.
+enum Start {
+    /// The first bytes (after any ID3v2 tag) name the format.
+    Route(house::Route),
+    /// The first format marker is this far in, after bytes that name none.
+    At(usize),
 }
 
-/// [`probe`] for the files the native WAV/AIFF readers don't take: the Remade With Rust decoders
-/// for the formats they cover (`house`), symphonia for the rest.
-fn codec_probe(bytes: &[u8], format: FileFormat) -> Result<AudioInfo> {
-    let route = house::route(bytes);
-    match route.and_then(|r| house::probe(bytes, r, format)) {
-        Some(Err(e)) if retry_with_symphonia(&e) => symph::probe(bytes, format),
-        Some(Ok(info)) if info.frames == 0 && route.is_some_and(house::Route::found_by_sync) => symph::probe(bytes, format).or(Ok(info)),
-        Some(r) => r,
-        None => symph::probe(bytes, format),
+/// The first byte after the ID3v2 tags at the start of `b` (skipped unread), or an error when a
+/// tag runs to or past the end of the file, leaving no audio.
+fn after_id3(b: &[u8]) -> Result<usize> {
+    let mut at = 0usize;
+    while let Some(n) = b.get(at..).and_then(id3v2_len).filter(|&n| n > 0) {
+        at = at.saturating_add(n);
+    }
+    if at > 0 && at >= b.len() {
+        return Err(AudioError::Malformed("no audio after the ID3v2 tag (or the tag extends past the end of the file)".into()));
+    }
+    Ok(at)
+}
+
+fn locate(bytes: &[u8]) -> Result<Start> {
+    if let Some(r) = house::route(bytes) {
+        return Ok(Start::Route(r));
+    }
+    let from = after_id3(bytes)?;
+    match house::scan(bytes, from) {
+        Some(at) if at > 0 => Ok(Start::At(at)),
+        _ if bytes.is_empty() => Err(AudioError::Malformed("empty file".into())),
+        _ => Err(AudioError::Unsupported("no audio format recognised".into())),
+    }
+}
+
+/// For a file routed by a frame sync that gave no audio (or failed): the next format marker after
+/// that sync, if there is one.
+fn after_false_sync(bytes: &[u8], route: house::Route) -> Option<usize> {
+    let (house::Route::Mp3(at) | house::Route::Adts(at)) = route else { return None };
+    house::scan(bytes, at + 1)
+}
+
+/// [`probe`] for the files the native WAV/AIFF readers don't take. `nested` is set when `bytes`
+/// already starts at a marker [`house::scan`] found, so the scan runs once.
+fn codec_probe(bytes: &[u8], format: FileFormat, nested: bool) -> Result<AudioInfo> {
+    match locate(bytes)? {
+        Start::Route(r) => {
+            let result = house::probe(bytes, r, format);
+            let empty = result.as_ref().map_or(!matches!(result, Err(AudioError::TooLarge(_))), |info| info.frames == 0);
+            if empty
+                && !nested
+                && r.found_by_sync()
+                && let Some(at) = after_false_sync(bytes, r)
+                && let Ok(info) = probe_impl(bytes.get(at..).unwrap_or_default(), None, true)
+            {
+                return Ok(info);
+            }
+            result
+        }
+        Start::At(at) if !nested => probe_impl(bytes.get(at..).unwrap_or_default(), None, true),
+        Start::At(_) => Err(AudioError::Unsupported("no audio format recognised".into())),
     }
 }
 
 /// [`decode`] for the files the native WAV/AIFF readers don't take (see [`codec_probe`]).
-fn codec_decode(bytes: &[u8], format: FileFormat) -> Result<(AudioInfo, AudioBuffer)> {
-    let route = house::route(bytes);
-    match route.and_then(|r| house::decode(bytes, r, format)) {
-        Some(Err(e)) if retry_with_symphonia(&e) => symph::decode(bytes, format),
-        Some(Ok((info, buf))) if buf.frames() == 0 && route.is_some_and(house::Route::found_by_sync) => {
-            symph::decode(bytes, format).or(Ok((info, buf)))
+fn codec_decode(bytes: &[u8], format: FileFormat, nested: bool) -> Result<(AudioInfo, AudioBuffer)> {
+    match locate(bytes)? {
+        Start::Route(r) => {
+            let result = house::decode(bytes, r, format);
+            let empty = result.as_ref().map_or(!matches!(result, Err(AudioError::TooLarge(_))), |(_, buf)| buf.frames() == 0);
+            if empty
+                && !nested
+                && r.found_by_sync()
+                && let Some(at) = after_false_sync(bytes, r)
+                && let Ok(decoded) = decode_impl(bytes.get(at..).unwrap_or_default(), None, true)
+            {
+                return Ok(decoded);
+            }
+            result
         }
-        Some(r) => r,
-        None => symph::decode(bytes, format),
+        Start::At(at) if !nested => decode_impl(bytes.get(at..).unwrap_or_default(), None, true),
+        Start::At(_) => Err(AudioError::Unsupported("no audio format recognised".into())),
     }
 }
 
@@ -337,26 +385,34 @@ pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> FileFormat {
 
 /// Read a file's format, sample rate, channel count, length and BWF metadata.
 pub fn probe(bytes: &[u8], ext_hint: Option<&str>) -> Result<AudioInfo> {
+    probe_impl(bytes, ext_hint, false)
+}
+
+fn probe_impl(bytes: &[u8], ext_hint: Option<&str>, nested: bool) -> Result<AudioInfo> {
     let format = detect_format(bytes, ext_hint);
     match format {
         FileFormat::Wav if wav::is_wav(bytes) => match wav::parse(bytes)? {
             wav::WavParse::Native(l) => Ok(l.info),
             wav::WavParse::Foreign { bwf } => {
-                let mut info = codec_probe(bytes, format)?;
+                let mut info = codec_probe(bytes, format, nested)?;
                 info.bwf = bwf;
                 Ok(info)
             }
         },
         FileFormat::Aiff if aiff::is_aiff(bytes) => match aiff::parse(bytes)? {
             aiff::AiffParse::Native(l) => Ok(l.info),
-            aiff::AiffParse::Foreign => codec_probe(bytes, format),
+            aiff::AiffParse::Foreign => codec_probe(bytes, format, nested),
         },
-        _ => codec_probe(bytes, format),
+        _ => codec_probe(bytes, format, nested),
     }
 }
 
 /// Decode a whole file to planar `f32`.
 pub fn decode(bytes: &[u8], ext_hint: Option<&str>) -> Result<(AudioInfo, AudioBuffer)> {
+    decode_impl(bytes, ext_hint, false)
+}
+
+fn decode_impl(bytes: &[u8], ext_hint: Option<&str>, nested: bool) -> Result<(AudioInfo, AudioBuffer)> {
     let format = detect_format(bytes, ext_hint);
     match format {
         FileFormat::Wav if wav::is_wav(bytes) => match wav::parse(bytes)? {
@@ -367,7 +423,7 @@ pub fn decode(bytes: &[u8], ext_hint: Option<&str>) -> Result<(AudioInfo, AudioB
                 Ok((info, buf))
             }
             wav::WavParse::Foreign { bwf } => {
-                let (mut info, buf) = codec_decode(bytes, format)?;
+                let (mut info, buf) = codec_decode(bytes, format, nested)?;
                 info.bwf = bwf;
                 Ok((info, buf))
             }
@@ -379,9 +435,9 @@ pub fn decode(bytes: &[u8], ext_hint: Option<&str>) -> Result<(AudioInfo, AudioB
                 info.frames = buf.frames() as u64;
                 Ok((info, buf))
             }
-            aiff::AiffParse::Foreign => codec_decode(bytes, format),
+            aiff::AiffParse::Foreign => codec_decode(bytes, format, nested),
         },
-        _ => codec_decode(bytes, format),
+        _ => codec_decode(bytes, format, nested),
     }
 }
 

@@ -1,5 +1,7 @@
-//! Size checks on MP4 atoms before symphonia reads them: it allocates whatever an atom, a sample
-//! table or a sample claims, and a failed allocation aborts the process.
+//! Size checks on MP4 atoms before the MP4 reader (`house`) reads them: an atom, sample table or
+//! sample that claims more than the file holds is refused up front. Kept from when symphonia read
+//! MP4 (it allocated whatever these claimed, and a failed allocation aborts the process); the walk
+//! still follows the atoms as that reader did.
 
 use crate::pcm::{be_u32, be_u64};
 use crate::{AudioError, Result};
@@ -18,8 +20,8 @@ enum Level {
     Tag,
 }
 
-/// Refuse the MP4 file whose top-level atoms start at `at` if an atom symphonia reads whole, a
-/// sample table or a sample claims more bytes than the file holds.
+/// Refuse the MP4 file whose top-level atoms start at `at` if an atom read whole, a sample table or
+/// a sample claims more bytes than the file holds.
 pub(crate) fn check(b: &[u8], at: usize) -> Result<()> {
     atoms(b, at, b.len(), Level::Top).map(|_| ())
 }
@@ -28,8 +30,8 @@ fn malformed(what: &str) -> AudioError {
     AudioError::Malformed(format!("MP4 {what} is larger than the file"))
 }
 
-/// Walk the atoms in `pos..end` that symphonia descends into, as it reads them. False where
-/// symphonia stops reading: at a header it refuses, or after an atom that runs past `end`.
+/// Walk the atoms in `pos..end` that a reader descends into. False where the walk stops: at a
+/// header it refuses, or after an atom that runs past `end`.
 fn atoms(b: &[u8], mut pos: usize, end: usize, level: Level) -> Result<bool> {
     // A header that starts inside the container is read whole, even past its end.
     while pos < end {
@@ -75,8 +77,8 @@ fn atoms(b: &[u8], mut pos: usize, end: usize, level: Level) -> Result<bool> {
     Ok(true)
 }
 
-/// A sample table's entries, counted at `count`, must fit in the file: symphonia reserves room for
-/// all of them first. False if they run past the table's atom (`end`), where symphonia stops.
+/// A sample table's entries, counted at `count`, must fit in the file. False if they run past the
+/// table's atom (`end`), where the walk stops.
 fn table(b: &[u8], count: usize, entry: u64, end: usize) -> Result<bool> {
     let Some(n) = be_u32(b, count) else { return Ok(false) };
     let (first, bytes) = (count + 4, u64::from(n) * entry);
@@ -86,8 +88,7 @@ fn table(b: &[u8], count: usize, entry: u64, end: usize) -> Result<bool> {
     Ok(first as u64 + bytes <= end as u64)
 }
 
-/// Every sample's size must fit in the file: symphonia reads each one into a buffer of that size.
-/// Sizes past the atom are never used, as symphonia stops before reading a packet.
+/// Every sample's size must fit in the file. Sizes past the atom are not checked.
 fn sample_sizes(b: &[u8], body: usize, end: usize) -> Result<bool> {
     let (Some(size), Some(count)) = (be_u32(b, body + 4), be_u32(b, body + 8)) else { return Ok(false) };
     let file = b.len() as u64;
