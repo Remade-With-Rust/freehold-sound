@@ -24,7 +24,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("window.narrow_mix", "Narrow Mix", "View > Narrow Mix", Some("Cmd+Alt+M")),
     ("window.session_info", "Session Info", "", None),
     ("window.audio_health", "Session Audio Health", "", None),
-    ("window.about", "About SoundCraft", "", None),
+    ("window.about", "About Freehold Sound", "", None),
     ("window.close", "Close Window", "Window > Close Window", Some("Cmd+W")),
     ("window.hide_floating", "Hide All Floating Windows", "Window > Hide All Floating Windows", Some("Cmd+Ctrl+W")),
     ("window.midi_editor", "MIDI Editor", "Window > MIDI Editor", None),
@@ -233,9 +233,9 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
         ui,
         |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("SoundCraft", |ui| {
+                ui.menu_button("Freehold Sound", |ui| {
                     ui.add_enabled_ui(menu_entries_enabled, |ui| {
-                        if ui.button("About SoundCraft").clicked() {
+                        if ui.button("About Freehold Sound").clicked() {
                             app.ui.show_about = true;
                         }
                         if ui.add_enabled(preferences_enabled, egui::Button::new("Preferences...")).clicked() {
@@ -872,7 +872,7 @@ mod tests {
         app.dialogs.open = None;
 
         let dir = std::env::temp_dir().join(format!("soundcraft-save-{}", std::process::id()));
-        let path = dir.join("Song.scraft");
+        let path = dir.join("Song.free-sound");
         app.run("session.save_as", json!({"path": path.to_string_lossy()})).unwrap();
         app.run("track.new", json!({})).unwrap();
         assert!(!invoke_shortcut_dialog(&mut app, "session.save"));

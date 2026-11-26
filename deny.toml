@@ -1,0 +1,77 @@
+# Written by brandkit, from Grid's: upstream Sound has none.
+# cargo-deny policy (M0.4). Run with `cargo xtask deny`; part of `cargo xtask ci`.
+# Code dependencies follow the same rule as assets (AGENTS.md): permissive licences only.
+# Copyleft (GPL, AGPL, LGPL) is never linked; such tools run only as external oracle processes.
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "CC0-1.0",
+    # rusty_jpeg: "(MIT OR Apache-2.0) AND IJG". The IJG licence requires an attribution line, which
+    # is in NOTICE.
+    "IJG",
+]
+
+# No MPL-2.0 exception: symphonia, the only MPL crate Freehold carried, left in -3 (remade_ffmpeg_rs#125).
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# craft-libs comes from the Freehold branch by path, so it is no git source here.
+# rusty_json_turbo (Remade With Rust): the serde_json fork patched in for the whole graph.
+allow-git = [
+    # The reviewed egui 0.37 and winit 0.30.13 fork revisions (immutable pins in Cargo.toml).
+    "https://github.com/storytold/egui",
+    "https://github.com/storytold/winit",
+    "https://github.com/Remade-With-Rust/rusty_json_turbo",
+]
+
+[advisories]
+yanked = "warn"
+ignore = [
+    # zvariant, zbus_names and zvariant_derive are unmaintained (no vulnerability, and no fixed
+    # release to move to). They reach the tree as the D-Bus stack behind `accesskit_unix` ->
+    # `atspi`, which is Linux accessibility only, and as a dev-dependency of pdfcraft-platform.
+    # Revisit when the accesskit/zbus chain moves to a maintained successor.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained; Linux a11y stack via accesskit_unix" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained; Linux a11y stack via accesskit_unix" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained; Linux a11y stack via accesskit_unix" },
+    # chrono is unmaintained (RUSTSEC-2026-0543, published after -2): no flaw reported and no maintained
+    # release to move to. It comes through craft-update (and the build stamp), as in Texture, Material and Film.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no flaw; craft-update" },
+]
+
+# egui's default UI fonts (Ubuntu-Light, Hack, emoji-icon-font): font licences on the AGENTS.md
+# §1.2 allowlist, attributed in ATTRIBUTION.toml as dependency-bundled assets.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
+# winprint (craft-print's Windows spooler, #1107) lists reqwest as a build-dependency for its
+# PDFium download, which only runs with its `pdfium` feature; craft-print turns that off. The CA
+# bundle reqwest brings is CDLA-Permissive-2.0 data and is compiled into winprint's build script
+# only, never into PdfCraft. Remove when winprint makes those build-dependencies optional.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]

@@ -147,7 +147,7 @@ mod record_tests {
         assert_eq!(plan, vec![(vox, vec![1], dir.join("Audio Files/Vox_02.wav")), (gtr, vec![2, 3], dir.join("Audio Files/Gtr_01.wav"))]);
         assert_eq!(plan_takes(&e, &dir, 2)[1].1, vec![0, 1]);
 
-        let session = dir.join("Song.scraft").to_string_lossy().into_owned();
+        let session = dir.join("Song.free-sound").to_string_lossy().into_owned();
         e.execute("session.save_as", &json!({"path": session})).unwrap();
         write_take(&plan[0].2, 4_800);
         let clips = add_recording(&mut e, 96_000, vec![(vox, plan[0].2.clone())], None);
@@ -169,7 +169,7 @@ mod record_tests {
         let mut e = Engine::default();
         let vox = armed(&mut e, "Vox", "mono", "In 1");
         assert_eq!(add_recording(&mut e, 1_000, vec![(vox, path.clone())], Some(400)).len(), 3);
-        assert_eq!(save_copy(&e, &dir.join("Untitled.scraft").to_string_lossy()).unwrap(), 0);
+        assert_eq!(save_copy(&e, &dir.join("Untitled.free-sound").to_string_lossy()).unwrap(), 0);
         let t = e.session().track(vox).unwrap();
         let passes: Vec<_> = t.playlists.iter().flat_map(|p| p.clips.iter().map(|c| (c.source_offset(), c.start, c.length))).collect();
         assert_eq!(passes, vec![(0, 1_000, 400), (400, 1_000, 400), (800, 1_000, 250)]);

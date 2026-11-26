@@ -121,6 +121,7 @@ struct PreferencesDraft {
     theme: ThemeMode,
     reduce_visual_effects: ReduceVisualEffects,
     undo_levels: usize,
+    third_party_plugins: bool,
     theme_edited: bool,
     reduce_visual_effects_edited: bool,
     undo_levels_edited: bool,
@@ -133,6 +134,7 @@ impl PreferencesDraft {
             theme: app.ui.theme,
             reduce_visual_effects: app.ui.reduce_visual_effects,
             undo_levels: app.ui.undo_levels,
+            third_party_plugins: soundcraft_dsp::hosting::allowed(),
             theme_edited: false,
             reduce_visual_effects_edited: false,
             undo_levels_edited: false,
@@ -189,6 +191,7 @@ enum Control {
     Theme,
     ReduceVisualEffects,
     UndoLevels,
+    ThirdPartyPlugins,
 }
 
 impl Control {
@@ -204,6 +207,7 @@ impl Control {
             Self::Theme => "UI Theme",
             Self::ReduceVisualEffects => "Reduce Visual Effects",
             Self::UndoLevels => "Levels of Undo",
+            Self::ThirdPartyPlugins => "Allow Third-Party Plugins",
         }
     }
 
@@ -589,7 +593,7 @@ const PROCESSING: &[Section] = &[
     Section { title: "Commit", controls: &[Control::Radios("Rendered File Bit Depth", &["Always Use 32-bit", "Follow Session Settings"])] },
     Section {
         title: "DSP Management",
-        controls: &[Control::Check("Open Unresourced DSP Plugins as Native"), Control::Check("Enable Analog Console Processing in New Sessions")],
+        controls: &[Control::ThirdPartyPlugins, Control::Check("Open Unresourced DSP Plugins as Native"), Control::Check("Enable Analog Console Processing in New Sessions")],
     },
     Section { title: "ARA", controls: &[Control::Check("Automatic Analysis on Tick-Based Tracks")] },
     Section {
@@ -728,7 +732,7 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
         ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
     });
 
-    let mut window = egui::Window::new("SoundCraft Preferences")
+    let mut window = egui::Window::new("Freehold Sound Preferences")
         .id(egui::Id::unique("preferences_window"))
         .open(&mut open)
         .order(egui::Order::Foreground)
@@ -808,6 +812,11 @@ pub fn show(app: &mut SoundApp, ctx: &egui::Context) {
             let _ = app.run("ui.theme", json!({"mode": draft.theme.id()}));
             let _ = app.run("ui.reduce_visual_effects", json!({"mode": draft.reduce_visual_effects.id()}));
             let _ = app.run("ui.undo_levels", json!({"levels": draft.undo_levels}));
+            if draft.third_party_plugins != soundcraft_dsp::hosting::allowed()
+                && let Err(e) = soundcraft_dsp::hosting::choose(draft.third_party_plugins)
+            {
+                app.ui.status = format!("The plugin setting holds until you quit, but wasn't saved: {e}");
+            }
             open = false;
             app.preferences.discard_draft();
         }
@@ -949,6 +958,10 @@ fn control_ui(ui: &mut egui::Ui, page: PreferencesPage, section: &str, index: us
                 ui.label(label("Levels of Undo"));
                 ui.add(egui::DragValue::new(&mut draft.undo_levels).range(1..=64));
             });
+        }
+        Control::ThirdPartyPlugins => {
+            ui.add_enabled(!cfg!(target_arch = "wasm32"), egui::Checkbox::new(&mut draft.third_party_plugins, label("Allow Third-Party Plugins")))
+                .on_hover_text("CLAP, VST3 and Audio Units plugins are programs that run with your rights, and a session can name them. While this is off, a session's plugins don't run, and their settings stay in the file. Applies to sessions you open after changing it.");
         }
         Control::Check(text) => {
             let mut value = false;
@@ -1338,7 +1351,7 @@ mod tests {
             app,
         );
         harness.run_steps(4);
-        harness.get_by_label("SoundCraft").click();
+        harness.get_by_label("Freehold Sound").click();
         harness.run_steps(2);
         harness.get_by_label("Preferences...").click();
         harness.run_steps(2);
@@ -1358,7 +1371,7 @@ mod tests {
             app,
         );
         harness.run_steps(4);
-        harness.get_by_label("SoundCraft").click();
+        harness.get_by_label("Freehold Sound").click();
         harness.run_steps(2);
         assert!(harness.get_by_label("Preferences...").accesskit_node().is_disabled());
     }

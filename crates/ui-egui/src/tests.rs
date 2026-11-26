@@ -591,7 +591,7 @@ fn a_drop_before_fonts_are_ready_is_imported_once_after_layout() {
     let mut app = super::SoundApp::new(soundcraft_engine::Engine::default(), None, super::Services::default());
     let mut first =
         egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..Default::default() };
-    first.dropped_files.push(std::sync::Arc::new(TestDrop(std::path::PathBuf::from("/tmp/soundcraft-drop.scraft"))));
+    first.dropped_files.push(std::sync::Arc::new(TestDrop(std::path::PathBuf::from("/tmp/soundcraft-drop.free-sound"))));
     let mut out = ctx.run_ui(first, |ui| app.ui(ui));
     out.textures_delta.clear();
     assert!(app.take_dropped_files().is_empty(), "the drop is queued, not dropped on the font gate");
@@ -607,7 +607,7 @@ fn a_drop_before_fonts_are_ready_is_imported_once_after_layout() {
     }
     let dropped = app.take_dropped_files();
     assert_eq!(dropped.len(), 1, "the session file reached the shell once");
-    assert!(dropped.first().is_some_and(|f| f.path().ends_with("soundcraft-drop.scraft")));
+    assert!(dropped.first().is_some_and(|f| f.path().ends_with("soundcraft-drop.free-sound")));
     assert!(app.take_dropped_files().is_empty(), "later ticks do not replay the drop");
 }
 

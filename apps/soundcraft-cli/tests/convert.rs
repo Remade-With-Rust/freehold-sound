@@ -25,7 +25,7 @@ fn write_wav16(path: &Path, samples: &[i16]) {
 }
 
 fn convert(input: &Path, output: &Path, extra: &[&str]) {
-    let o = Command::new(env!("CARGO_BIN_EXE_soundcraft-cli"))
+    let o = Command::new(env!("CARGO_BIN_EXE_freehold-sound-cli"))
         .env("SOUNDCRAFT_NO_PREFS", "1")
         .arg("convert")
         .arg(input)

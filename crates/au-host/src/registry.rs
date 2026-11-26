@@ -69,6 +69,11 @@ fn list() -> Vec<AuDescriptor> {
 }
 
 fn ensure_scanned(r: &mut Registry) -> &Vec<AuDescriptor> {
+    static OFF: Vec<AuDescriptor> = Vec::new();
+    if !soundcraft_dsp::hosting::allowed() {
+        r.scanned = None;
+        return &OFF;
+    }
     if r.scanned.is_none() {
         r.scanned = Some(list());
     }

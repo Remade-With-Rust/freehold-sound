@@ -18,7 +18,7 @@ fn command_is_consistent() {
 fn completions_generate_for_every_shell() {
     for &shell in Shell::value_variants() {
         let mut out = Vec::new();
-        clap_complete::generate(shell, &mut soundcraft_cli::command(), "soundcraft-cli", &mut out);
+        clap_complete::generate(shell, &mut soundcraft_cli::command(), "freehold-sound-cli", &mut out);
         assert!(!out.is_empty(), "{shell}");
     }
 }
@@ -44,11 +44,11 @@ fn the_example_writes_the_files_the_packages_install() {
 
     let mut written: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     written.sort();
-    let completions = ["soundcraft-cli.bash", "_soundcraft-cli", "soundcraft-cli.fish", "soundcraft-cli.elv", "_soundcraft-cli.ps1"];
+    let completions = ["freehold-sound-cli.bash", "_freehold-sound-cli", "freehold-sound-cli.fish", "freehold-sound-cli.elv", "_freehold-sound-cli.ps1"];
     let subcommands = ["info", "convert", "run", "script", "commands", "describe", "app", "mcp", "parity", "plugins"];
     let mut expected: Vec<String> = completions.map(String::from).into();
-    expected.push("soundcraft-cli.1".into());
-    expected.extend(subcommands.iter().map(|s| format!("soundcraft-cli-{s}.1")));
+    expected.push("freehold-sound-cli.1".into());
+    expected.extend(subcommands.iter().map(|s| format!("freehold-sound-cli-{s}.1")));
     expected.sort();
     assert_eq!(written, expected);
     std::fs::remove_dir_all(&dir).unwrap();

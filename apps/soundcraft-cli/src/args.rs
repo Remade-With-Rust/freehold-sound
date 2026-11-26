@@ -25,7 +25,7 @@ fn with_formats(cell: &'static OnceLock<String>, before: &str, list: fn() -> Vec
 
 fn info_file_help() -> &'static str {
     static C: OnceLock<String> = OnceLock::new();
-    with_formats(&C, "An audio file ", FileFormat::readable_extensions, " or a .scraft session")
+    with_formats(&C, "An audio file ", FileFormat::readable_extensions, " or a .free-sound session")
 }
 
 fn read_help() -> &'static str {
@@ -38,9 +38,9 @@ fn write_help() -> &'static str {
     with_formats(&C, "The audio file to write; its extension picks the format ", FileFormat::writable_extensions, "")
 }
 
-/// soundcraft-cli: SoundCraft without a window
+/// freehold-sound-cli: Freehold Sound without a window
 #[derive(Parser)]
-#[command(name = "soundcraft-cli", version = long_version(), arg_required_else_help = true)]
+#[command(name = "freehold-sound-cli", version = long_version(), arg_required_else_help = true)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Command,
@@ -57,16 +57,16 @@ pub(crate) enum Command {
     App(AppArgs),
     Mcp(McpArgs),
     Parity(ParityArgs),
-    /// List the built-in plugins
+    /// List the built-in plugins. Third-party plugins stay off unless --allow-plugins comes first
     Plugins,
 }
 
-/// Print an audio file's format as JSON, or a .scraft session's summary
+/// Print an audio file's format as JSON, or a .free-sound session's summary
 #[derive(Args)]
 pub(crate) struct InfoArgs {
     #[arg(help = info_file_help())]
     pub(crate) file: PathBuf,
-    /// One line of JSON instead of pretty-printed (a .scraft summary is text and ignores it)
+    /// One line of JSON instead of pretty-printed (a .free-sound summary is text and ignores it)
     #[arg(long)]
     pub(crate) compact: bool,
 }
@@ -104,7 +104,7 @@ pub(crate) struct ConvertArgs {
 #[derive(Args)]
 pub(crate) struct EngineArgs {
     /// Open this session first
-    #[arg(long = "in", value_name = "S.scraft", conflicts_with = "demo")]
+    #[arg(long = "in", value_name = "S.free-sound", conflicts_with = "demo")]
     pub(crate) input: Option<PathBuf>,
     /// Start from the demo session
     #[arg(long, visible_alias = "sample")]
@@ -119,7 +119,7 @@ pub(crate) struct EngineArgs {
     #[arg(long, value_name = "T", allow_negative_numbers = true, requires = "bounce", value_parser = time_arg)]
     pub(crate) end: Option<TimeArg>,
     /// Save the session to this file at the end, replacing it
-    #[arg(long, value_name = "S.scraft")]
+    #[arg(long, value_name = "S.free-sound")]
     pub(crate) save: Option<PathBuf>,
     /// Print the session as JSON at the end
     #[arg(long)]
@@ -444,13 +444,13 @@ fn cmd_spec(s: &str) -> Result<CmdSpec, ValueError> {
 /// ([`Command::check_outputs`]), so nothing has run when it is reported.
 pub(crate) fn parse(args: &[OsString]) -> Result<Cli, clap::Error> {
     let mut cmd = Cli::command().mut_subcommands(|sub| sub.mut_args(blank_env_is_unset));
-    let argv = std::iter::once(OsString::from("soundcraft-cli")).chain(args.iter().cloned());
+    let argv = std::iter::once(OsString::from("freehold-sound-cli")).chain(args.iter().cloned());
     let matches = match cmd.try_get_matches_from_mut(argv) {
         Err(e) if e.kind() != ErrorKind::DisplayHelp => {
             let Some(flag) = args.iter().take_while(|a| *a != "--").find(|a| *a == "--help" || *a == "-h") else {
                 return Err(name_env_vars(e, &cmd, args));
             };
-            let help = [OsString::from("soundcraft-cli"), args.first().cloned().unwrap_or_default(), flag.clone()];
+            let help = [OsString::from("freehold-sound-cli"), args.first().cloned().unwrap_or_default(), flag.clone()];
             return Err(cmd.try_get_matches_from_mut(help).err().unwrap_or(e));
         }
         matches => matches?,

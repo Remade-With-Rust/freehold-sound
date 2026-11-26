@@ -12,8 +12,10 @@ use soundcraft_time::Samples;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const EXTENSION: &str = "scgrp";
-const FORMAT: &str = "soundcraft.clipgroup";
+pub const EXTENSION: &str = "free-sound-group";
+const FORMAT: &str = "freehold-sound.clipgroup";
+/// What SoundCraft and Freehold Sound -1 wrote. Still read.
+const OLD_FORMAT: &str = "soundcraft.clipgroup";
 /// Refuse files that would place absurd numbers of clips, tracks or audio files.
 const MAX_CLIPS: usize = 10_000;
 
@@ -120,8 +122,8 @@ pub fn import(e: &mut Engine, path: &str, first: Option<TrackId>, at: Samples) -
     let id = "file.import_clip_groups";
     let text = crate::io::read_text(path)?;
     let file: GroupFile = serde_json::from_str(&text).map_err(|err| EngineError::BadParams(id.into(), format!("not a clip group file: {err}")))?;
-    if file.format != FORMAT {
-        return Err(EngineError::BadParams(id.into(), "not a SoundCraft clip group file".into()));
+    if file.format != FORMAT && file.format != OLD_FORMAT {
+        return Err(EngineError::BadParams(id.into(), "not a Freehold Sound clip group file".into()));
     }
     if file.lanes.iter().map(|l| l.len().max(1)).sum::<usize>() > MAX_CLIPS || file.audio.len() > MAX_CLIPS {
         return Err(EngineError::BadParams(id.into(), "clip group file has too many clips".into()));
@@ -212,7 +214,7 @@ mod tests {
     fn export_then_import_round_trips_audio_clips() {
         let dir = std::env::temp_dir().join(format!("sc-grp-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("drums.scgrp");
+        let path = dir.join("drums.free-sound-group");
         let path = path.to_string_lossy().to_string();
         let mut e = crate::demo::demo_engine();
         let kick = e.session().tracks.iter().find(|t| t.name == "Kick").map(|t| t.id).unwrap();
@@ -241,7 +243,7 @@ mod tests {
     fn import_accepts_audio_names_with_consecutive_dots_but_not_parent_dirs() {
         let dir = std::env::temp_dir().join(format!("sc-grp-dots-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("drums.scgrp").to_string_lossy().to_string();
+        let path = dir.join("drums.free-sound-group").to_string_lossy().to_string();
         let mut e = crate::demo::demo_engine();
         let kick = e.session().tracks.iter().find(|t| t.name == "Kick").map(|t| t.id).unwrap();
         let ids: Vec<_> = e.session().track(kick).unwrap().clips().iter().take(1).map(|c| c.id.0).collect();
@@ -275,7 +277,7 @@ mod tests {
     fn imported_clips_carry_no_auto_rename_scheme() {
         let dir = std::env::temp_dir().join(format!("sc-grp-names-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("named.scgrp").to_string_lossy().to_string();
+        let path = dir.join("named.free-sound-group").to_string_lossy().to_string();
         let mut e = crate::demo::demo_engine();
         let kick = e.session().track_by_name("Kick").unwrap().clips()[0].id.0;
         e.execute("clip.auto_rename", &json!({"clips": [kick], "name": "Hit"})).unwrap();
@@ -290,11 +292,11 @@ mod tests {
     fn positions_in_a_group_file_are_kept_within_reach() {
         let dir = std::env::temp_dir().join(format!("sc-grp-far-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join("far.scgrp");
+        let p = dir.join("far.free-sound-group");
         let note = json!({"pitch": 60, "velocity": 100, "release_velocity": 64, "channel": 0, "start": i64::MAX, "length": i64::MAX});
         let clip =
             json!({"id": 1, "name": "far", "start": i64::MAX, "length": i64::MAX, "content": {"Midi": {"sequence": {"notes": [note], "ctrls": []}}}});
-        let file = json!({"format": "soundcraft.clipgroup", "version": 1, "sample_rate": 48000, "length": 1, "lanes": [[clip]], "audio": {}});
+        let file = json!({"format": "freehold-sound.clipgroup", "version": 1, "sample_rate": 48000, "length": 1, "lanes": [[clip]], "audio": {}});
         std::fs::write(&p, file.to_string()).unwrap();
         let mut e = crate::demo::demo_engine();
         let r = e.execute("file.import_clip_groups", &json!({"path": p.to_string_lossy()})).unwrap();
@@ -312,12 +314,12 @@ mod tests {
     fn overlapping_clips_of_a_group_keep_their_overlap_on_import() {
         let dir = std::env::temp_dir().join(format!("sc-grp-overlap-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join("overlap.scgrp");
+        let p = dir.join("overlap.free-sound-group");
         let note = json!({"pitch": 60, "velocity": 100, "release_velocity": 64, "channel": 0, "start": 0, "length": 100});
         let content = json!({"Midi": {"sequence": {"notes": [note], "ctrls": []}}});
         let a = json!({"id": 1, "name": "a", "start": 0, "length": 1000, "content": content});
         let b = json!({"id": 2, "name": "b", "start": 600, "length": 1000, "content": content});
-        let file = json!({"format": "soundcraft.clipgroup", "version": 1, "sample_rate": 48000, "length": 1600, "lanes": [[a, b]], "audio": {}});
+        let file = json!({"format": "freehold-sound.clipgroup", "version": 1, "sample_rate": 48000, "length": 1600, "lanes": [[a, b]], "audio": {}});
         std::fs::write(&p, file.to_string()).unwrap();
         let mut e = crate::demo::demo_engine();
         let r = e.execute("file.import_clip_groups", &json!({"path": p.to_string_lossy()})).unwrap();
@@ -335,7 +337,7 @@ mod tests {
     fn fades_sync_point_and_envelope_follow_the_sample_rate() {
         let dir = std::env::temp_dir().join(format!("sc-grp-rate-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join("rate.scgrp");
+        let p = dir.join("rate.free-sound-group");
         let mut e = crate::demo::demo_engine();
         // The file was saved at half the session rate, so every position doubles.
         let src_rate = e.session().sample_rate.hz() / 2;
@@ -344,7 +346,7 @@ mod tests {
             "id": 1, "name": "m", "start": 0, "length": 10_000, "content": {"Midi": {"sequence": {"notes": [], "ctrls": []}}},
             "fade_in": fade(1000), "fade_out": fade(2000), "sync_point": 500, "gain_env": [[100, -6.0], [4000, 0.0]]
         });
-        let file = json!({"format": "soundcraft.clipgroup", "version": 1, "sample_rate": src_rate, "length": 10_000, "lanes": [[clip]], "audio": {}});
+        let file = json!({"format": "freehold-sound.clipgroup", "version": 1, "sample_rate": src_rate, "length": 10_000, "lanes": [[clip]], "audio": {}});
         std::fs::write(&p, file.to_string()).unwrap();
         let r = e.execute("file.import_clip_groups", &json!({"path": p.to_string_lossy()})).unwrap();
         let c = e.session().find_clip(soundcraft_model::ClipId(r["clips"][0].as_u64().unwrap())).unwrap().1;
@@ -361,8 +363,8 @@ mod tests {
         std::fs::write(dir.join("k.wav"), soundcraft_audio_io::encode(&audio, &soundcraft_audio_io::EncodeOptions::default()).unwrap()).unwrap();
         let clip = |id: u64| json!({"id": id, "name": "k", "start": id * 1000, "length": 480, "content": {"Audio": {"source": id, "offset": 0}}});
         let audio_paths = json!({"1": "k.wav", "2": "./k.wav", "3": "k.wav"});
-        let file = json!({"format": "soundcraft.clipgroup", "version": 1, "sample_rate": 48000, "length": 4000, "lanes": [[clip(1), clip(2), clip(3)]], "audio": audio_paths});
-        let p = dir.join("k.scgrp");
+        let file = json!({"format": "freehold-sound.clipgroup", "version": 1, "sample_rate": 48000, "length": 4000, "lanes": [[clip(1), clip(2), clip(3)]], "audio": audio_paths});
+        let p = dir.join("k.free-sound-group");
         std::fs::write(&p, file.to_string()).unwrap();
         let mut e = crate::demo::demo_engine();
         let before = e.session().sources.len();
@@ -375,10 +377,10 @@ mod tests {
     fn rejects_foreign_files_and_escaping_paths() {
         let dir = std::env::temp_dir().join(format!("sc-grp-bad-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let p = dir.join("x.scgrp");
+        let p = dir.join("x.free-sound-group");
         std::fs::write(
             &p,
-            r#"{"format":"soundcraft.clipgroup","version":1,"sample_rate":48000,"length":1,"lanes":[],"audio":{"1":"../../etc/passwd"}}"#,
+            r#"{"format":"freehold-sound.clipgroup","version":1,"sample_rate":48000,"length":1,"lanes":[],"audio":{"1":"../../etc/passwd"}}"#,
         )
         .unwrap();
         let mut e = crate::demo::demo_engine();
