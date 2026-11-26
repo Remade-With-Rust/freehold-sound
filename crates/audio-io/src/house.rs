@@ -455,9 +455,11 @@ fn demux_first_audio(b: &[u8], name: &str) -> Result<(Box<dyn Demuxer>, Stream)>
     let input = Box::new(Cursor::new(b.to_vec()));
     let mut demux = if name == "mp4" { formats.open_demuxer_seekable(name, input) } else { formats.open_demuxer(name, input) }.map_err(rff_err)?;
     let streams = demux.read_header().map_err(rff_err)?;
+    // rff 0.8 names Matroska's DTS and TrueHD tracks, which it gave as `None` before and which no
+    // decoder here reads: they are passed over as before, so the audio track after one still plays.
     let stream = streams
         .into_iter()
-        .find(|s| s.media_type == MediaType::Audio && s.codec_id != CodecId::None)
+        .find(|s| s.media_type == MediaType::Audio && !matches!(s.codec_id, CodecId::None | CodecId::Dts | CodecId::TrueHd))
         .ok_or_else(|| AudioError::Unsupported("no decodable audio track".into()))?;
     Ok((demux, stream))
 }

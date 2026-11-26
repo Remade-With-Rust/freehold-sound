@@ -283,6 +283,38 @@ fn matroska_sizes_beyond_the_file_are_errors_not_aborts() {
     }
 }
 
+/// rff-format-mkv 0.8 and later name a DTS track (`A_DTS`), which 0.6 gave no codec: the track no
+/// decoder here reads is passed over as before, and the PCM track after it plays.
+#[test]
+fn a_dts_track_before_the_pcm_track_is_passed_over() {
+    let info = [ebml(&[0x2A, 0xD7, 0xB1], 3, &[0x0F, 0x42, 0x40]), ebml(&[0x4D, 0x80], 4, b"test"), ebml(&[0x57, 0x41], 4, b"test")].concat();
+    let info = ebml(&[0x15, 0x49, 0xA9, 0x66], info.len() as u64, &info);
+    let entry = |number: u8, codec: &[u8], audio: &[u8]| {
+        let body = [
+            ebml(&[0xD7], 1, &[number]),
+            ebml(&[0x73, 0xC5], 1, &[number]),
+            ebml(&[0x83], 1, &[2]),
+            ebml(&[0x86], codec.len() as u64, codec),
+            ebml(&[0xE1], audio.len() as u64, audio),
+        ]
+        .concat();
+        ebml(&[0xAE], body.len() as u64, &body)
+    };
+    let dts = entry(1, b"A_DTS", &[ebml(&[0xB5], 8, &48_000f64.to_be_bytes()), ebml(&[0x9F], 1, &[2])].concat());
+    let pcm = entry(2, b"A_PCM/INT/LIT", &[ebml(&[0xB5], 8, &8_000f64.to_be_bytes()), ebml(&[0x9F], 1, &[1]), ebml(&[0x62, 0x64], 1, &[16])].concat());
+    let tracks = [dts, pcm].concat();
+    let tracks = ebml(&[0x16, 0x54, 0xAE, 0x6B], tracks.len() as u64, &tracks);
+    // One SimpleBlock on track 2 (vint 0x82), at time 0, a keyframe: 4096, 8192, -4096, -8192.
+    let frame = [0x82, 0, 0, 0x80, 0x00, 0x10, 0x00, 0x20, 0x00, 0xF0, 0x00, 0xE0];
+    let cluster = [ebml(&[0xE7], 1, &[0]), ebml(&[0xA3], frame.len() as u64, &frame)].concat();
+    let cluster = ebml(&[0x1F, 0x43, 0xB6, 0x75], cluster.len() as u64, &cluster);
+    let body = [info, tracks, cluster].concat();
+    let file = [ebml_header(), ebml(&[0x18, 0x53, 0x80, 0x67], body.len() as u64, &body)].concat();
+    let (info, buf) = decode(&file, None).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((info.sample_rate, info.channels, info.sample_format), (8_000, 1, SampleFormat::Int16));
+    assert_eq!(buf.channels[0], vec![0.125, 0.25, -0.125, -0.25]);
+}
+
 #[test]
 fn well_formed_caf_still_reads() {
     let pcm: Vec<u8> = (0..480i16).flat_map(|i| (i * 50).to_be_bytes()).collect();
