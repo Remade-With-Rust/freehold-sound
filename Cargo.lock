@@ -4222,9 +4222,9 @@ checksum = "c92a2a83d47ba867b3b0130da88604aed5e30cad981e2c040c5b37208e796803"
 
 [[package]]
 name = "rusty_jpeg"
-version = "0.4.7"
+version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be28d8bd3e654c084ad60a03c34ef75678f06f8b8594680a8f8bbc525a1d3383"
+checksum = "cc69fa81cb3d73fc09c7576eadc03962c9721a3c52ea618376feae45843862a1"
 
 [[package]]
 name = "rusty_json_turbo"

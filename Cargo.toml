@@ -97,8 +97,9 @@ rfd = "0.17"
 # PNG read and write (Remade With Rust): control-channel screenshots and the app icon.
 rusty_png = "0.3.2"
 # JPEG read and write (Remade With Rust): Motion JPEG movie frames. Its licence carries the IJG
-# terms; see NOTICE.
-rusty_jpeg = "0.4.7"
+# terms; see NOTICE. 0.4.14 recovers damaged streams; crates/video/src/jpeg.rs keeps what 0.4.7
+# opened and refused.
+rusty_jpeg = "0.4.14"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
